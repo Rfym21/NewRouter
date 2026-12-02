@@ -1,11 +1,14 @@
 package controller
 
 import (
-	"maps"
+	"net/http"
+	"strconv"
 
 	"new-router/common"
+	"new-router/constant"
 	"new-router/model"
 	"new-router/service"
+	"new-router/setting/operation_setting"
 	"new-router/setting/ratio_setting"
 
 	"github.com/gin-gonic/gin"
@@ -21,47 +24,35 @@ func filterPricingByUsableGroups(pricing []model.Pricing, usableGroup map[string
 
 	filtered := make([]model.Pricing, 0, len(pricing))
 	for _, item := range pricing {
-		if common.StringsContains(item.EnableGroup, "all") {
-			filtered = append(filtered, item)
-			continue
-		}
+		// The pricing cache is shared by all viewers.
+		groups := make([]string, 0, len(item.EnableGroup))
 		for _, group := range item.EnableGroup {
-			if _, ok := usableGroup[group]; ok {
-				filtered = append(filtered, item)
-				break
+			if _, ok := usableGroup[group]; ok || group == "all" {
+				groups = append(groups, group)
 			}
+		}
+		if len(groups) > 0 {
+			item.EnableGroup = groups
+			filtered = append(filtered, item)
 		}
 	}
 	return filtered
 }
 
 func GetPricing(c *gin.Context) {
-	pricing := model.GetPricing()
-	userId, exists := c.Get("id")
-	usableGroup := map[string]string{}
-	groupRatio := map[string]float64{}
-	maps.Copy(groupRatio, ratio_setting.GetGroupRatioCopy())
-	var group string
-	resolvedUserId := 0
-	if exists {
-		resolvedUserId = userId.(int)
-		user, err := model.GetUserCache(resolvedUserId)
-		if err == nil {
-			group = user.Group
-			// 展示实际生效倍率(含用户组特殊倍率、用户 ID 专属倍率与当前限时窗口),与计费一致。
-			now := common.GetTimestamp()
-			for g := range groupRatio {
-				groupRatio[g] = ratio_setting.ResolveGroupRatio(resolvedUserId, group, g, now).GroupRatio
-			}
-		}
-	}
-
-	usableGroup = service.GetUserUsableGroups(group, resolvedUserId)
-	pricing = filterPricingByUsableGroups(pricing, usableGroup)
-	// check groupRatio contains usableGroup
-	for group := range ratio_setting.GetGroupRatioCopy() {
+	userGroup := common.GetContextKeyString(c, constant.ContextKeyUserGroup)
+	userID := c.GetInt("id")
+	usableGroup := service.GetUserUsableGroups(userGroup, userID)
+	pricing := filterPricingByUsableGroups(model.GetPricing(), usableGroup)
+	groupRatio := ratio_setting.GetGroupRatioCopy()
+	now := common.GetTimestamp()
+	for group := range groupRatio {
 		if _, ok := usableGroup[group]; !ok {
 			delete(groupRatio, group)
+			continue
+		}
+		if userGroup != "" || userID > 0 {
+			groupRatio[group] = ratio_setting.ResolveGroupRatio(userID, userGroup, group, now).GroupRatio
 		}
 	}
 
@@ -72,9 +63,58 @@ func GetPricing(c *gin.Context) {
 		"group_ratio":        groupRatio,
 		"usable_group":       usableGroup,
 		"supported_endpoint": model.GetSupportedEndpointMap(),
-		"auto_groups":        service.GetUserAutoGroup(group, resolvedUserId),
+		"auto_groups":        service.GetUserAutoGroup(userGroup, userID),
+		"model_order":        service.BuildModelSquareOrder(pricing),
 		"pricing_version":    "a42d372ccf0b5dd13ecf71203521f9d2",
 	})
+}
+
+type modelSquareUsage struct {
+	ModelName  string `json:"model_name"`
+	Icon       string `json:"icon,omitempty"`
+	VendorName string `json:"vendor_name,omitempty"`
+	VendorIcon string `json:"vendor_icon,omitempty"`
+	Requests   int64  `json:"requests"`
+	Tokens     int64  `json:"tokens"`
+}
+
+// GetModelSquareUsage lists every model of the model square, whichever group
+// can see it, with its usage for the order preview.
+func GetModelSquareUsage(c *gin.Context) {
+	days := c.DefaultQuery("days", "7")
+	if err := operation_setting.ValidateModelSquareOption("model_square_setting.sort_days", days); err != nil {
+		common.ApiErrorStatus(c, http.StatusBadRequest, err)
+		return
+	}
+	dayCount, _ := strconv.Atoi(days)
+	totals, err := service.GetModelUsageTotals(dayCount)
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	usage := make(map[string]model.ModelUsageTotal, len(totals))
+	for _, total := range totals {
+		usage[total.ModelName] = total
+	}
+	pricing := model.GetPricing()
+	vendors := make(map[int]model.PricingVendor)
+	for _, vendor := range model.GetVendors() {
+		vendors[vendor.ID] = vendor
+	}
+	rows := make([]modelSquareUsage, 0, len(pricing))
+	for _, item := range pricing {
+		vendor := vendors[item.VendorID]
+		total := usage[item.ModelName]
+		rows = append(rows, modelSquareUsage{
+			ModelName:  item.ModelName,
+			Icon:       item.Icon,
+			VendorName: vendor.Name,
+			VendorIcon: vendor.Icon,
+			Requests:   total.Requests,
+			Tokens:     total.Tokens,
+		})
+	}
+	common.ApiSuccess(c, rows)
 }
 
 func ResetModelRatio(c *gin.Context) {

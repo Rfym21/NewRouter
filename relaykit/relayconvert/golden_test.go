@@ -13,9 +13,9 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"regexp"
 	"testing"
 
+	"github.com/MoeForge/moego/regexp"
 	"github.com/stretchr/testify/require"
 	"new-router/relaykit/dto"
 	"new-router/relaykit/relayconvert/convmeta"

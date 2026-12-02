@@ -4,11 +4,19 @@ https://github.com/Rfym21/WorkSpace/tree/main/Projects/NewRouter (Current)
 
 https://github.com/QuantumNous/new-api (Upstream)
 
-当前同步基准：官方 `main` 的 Commit(`a1d1fb0cca76d3a1a7f3a1995d09abd1e9804c73`)，同步日期 2026-11-18。
+当前同步基准：官方 `main` 的 Commit(`04dfcbb7128982d78b63a2ecb15f6d20c7305f44`)，同步日期 2026-12-02。
 
 最初基于 Commit(`4e570389dd433a717373ce9c9b822b59f5ed3d5d`) 二次开发。
 
-本次同步包含上次基准 `b388140acfd80369ec6243b16869daff1b4051f4` 之后的 13 个官方提交，继续保留 New Router 的渠道标签权限、计费扩展、模型与响应去匿名化、日志异步导出和分享、审计日志二次验证清除，以及自定义前端。
+本次同步覆盖 `a1d1fb0` 到 `04dfcbb` 的 35 个官方提交，继续保留 New Router 的渠道标签权限、计费扩展、模型与响应去匿名化、日志异步导出和分享、审计日志二次验证清除，以及自定义前端。提交覆盖、冲突适配与验证结果见 [同步审查记录](docs/upstream-sync-2026-12-02.md)。
+
+- 插件 API v1 拆为可独立测试的 `pluginkit` 模块；原 `pkg/jsplugin` 保留宿主接入和兼容别名，继续支持本地共享配置、流式上下文、客户端指纹及拒绝消息披露策略。
+- 插件市场支持批量更新，提供商插件路由可逐渠道开关；放宽即时图片响应与 JSON 克隆限制，修复图片参数覆盖、JSON 转 multipart 和私有渠道任务媒体下载。
+- 模型广场支持推荐顺序、置顶与用量排序，修复私有分组泄露；保留用户专属分组、特殊倍率和本地权限校验。价格同步按阶梯展示上游表达式。
+- 支持 MiniMax-H3-Max、Kling 4.0 的 4:3 / 3:4 比例，以及 Responses 转 Anthropic Messages；修复多协议缓存、思考 Token 和 Gemini 音频用量处理，图片压缩改用 moego WebP 并行处理。
+- 修复已删除用户的 API Key 鉴权、邮箱精确匹配与密码重置令牌重放问题，并校验易支付 RSA 回调的商户 ID。
+
+上一轮同步包含 `b388140acfd80369ec6243b16869daff1b4051f4` 到 `a1d1fb0` 的 13 个官方提交：
 
 - Claude Code 与 Codex 客户端模拟改为内置请求处理插件：可按渠道绑定实例，自定义 headers/metadata/system/tools 放在插件级共享配置中统一管理；旧渠道级模拟设置启动时自动迁移，真实客户端请求保留自身指纹。
 - 请求处理插件新增声明作用域：插件 meta 可声明模型与渠道类型，管理员确认一次后自动覆盖新请求；本地渠道级作用域（`channels` / `exclude_channels`）继续保留，两者各自独立匹配。

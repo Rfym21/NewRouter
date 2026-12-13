@@ -333,7 +333,6 @@ func InitResources() error {
 	common.InitEnv()
 
 	// 以代码默认值播种运行时配置镜像的全局量;DB 持久值在 InitOptionMap 加载后热覆盖。
-	runtime_setting.InitAnonymizationAnalyzerDefaults()
 	runtime_setting.ApplyToRuntime()
 
 	logger.SetupLogger()
@@ -384,9 +383,6 @@ func InitResources() error {
 		// from the word list an existing installation still keeps there.
 		if err := service.MigrateSensitivePolicy(); err != nil {
 			common.SysError(common.LogText("failed to migrate sensitive policy: %s", err.Error()))
-		}
-		if err := service.MigrateAnonymizationPolicy(); err != nil {
-			common.SysError(common.LogText("failed to migrate anonymization policy: %s", err.Error()))
 		}
 		if err := service.MigrateSimulationPlugins(); err != nil {
 			common.SysError(common.LogText("failed to migrate simulation plugins: %s", err.Error()))

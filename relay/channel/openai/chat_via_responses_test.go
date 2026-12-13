@@ -10,6 +10,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/tidwall/gjson"
 	"new-router/common"
 	"new-router/constant"
 	"new-router/relay/channel/requestrepair"
@@ -110,6 +111,8 @@ func TestOaiResponsesToChatStreamHandlerConvertsClaudeSSETerminalsAndUsage(t *te
 
 	c, recorder, resp, info := newResponsesChatTestContext(t, body, true)
 	info.RelayFormat = types.RelayFormatClaude
+	info.OriginModelName = "client-model"
+	info.ChannelSetting.UnifyRequestResponseModelNameEnabled = true
 
 	usage, err := OaiResponsesToChatStreamHandler(c, info, resp)
 	require.Nil(t, err)
@@ -120,6 +123,8 @@ func TestOaiResponsesToChatStreamHandlerConvertsClaudeSSETerminalsAndUsage(t *te
 
 	got := recorder.Body.String()
 	assert.Equal(t, "text/event-stream", recorder.Header().Get("Content-Type"))
+	assert.Contains(t, got, `"model":"client-model"`)
+	assert.Contains(t, got, `"text":"hello"`)
 	assert.Equal(t, 1, strings.Count(got, "event: message_start\n"))
 	assert.Equal(t, 1, strings.Count(got, "event: content_block_stop\n"))
 	assert.Equal(t, 1, strings.Count(got, "event: message_delta\n"))
@@ -269,6 +274,40 @@ func TestOaiChatToResponsesStreamHandlerConvertsSSEOrderAndUsage(t *testing.T) {
 		`event: response.function_call_arguments.done`,
 		`event: response.completed`,
 	)
+}
+
+func TestOaiChatToResponsesStreamHandlerConvertsLegacyFunctionCall(t *testing.T) {
+	previousTimeout := constant.StreamingTimeout
+	constant.StreamingTimeout = 10
+	t.Cleanup(func() { constant.StreamingTimeout = previousTimeout })
+	body := strings.Join([]string{
+		`data: {"id":"chat","object":"chat.completion.chunk","model":"gpt-test","choices":[{"index":0,"delta":{"function_call":{"name":"inspect","arguments":"{\"value\":\"hel"}}}]}`,
+		`data: {"id":"chat","object":"chat.completion.chunk","model":"gpt-test","choices":[{"index":0,"delta":{"function_call":{"arguments":"lo\"}"}}}]}`,
+		`data: {"id":"chat","object":"chat.completion.chunk","model":"gpt-test","choices":[{"index":0,"delta":{},"finish_reason":"function_call"}],"usage":{"prompt_tokens":12,"completion_tokens":8,"total_tokens":20}}`,
+		`data: [DONE]`, "",
+	}, "\n")
+	ctx, recorder, resp, info := newResponsesChatTestContext(t, body, true)
+	info.RelayFormat = types.RelayFormatOpenAIResponses
+	usage, apiErr := OaiChatToResponsesStreamHandler(ctx, info, resp)
+	require.Nil(t, apiErr)
+	require.NotNil(t, usage)
+	require.Equal(t, 8, usage.CompletionTokens)
+	var arguments strings.Builder
+	var doneArguments string
+	for line := range strings.SplitSeq(recorder.Body.String(), "\n") {
+		event, found := strings.CutPrefix(line, "data: ")
+		if !found {
+			continue
+		}
+		switch gjson.Get(event, "type").String() {
+		case "response.function_call_arguments.delta":
+			arguments.WriteString(gjson.Get(event, "delta").String())
+		case "response.function_call_arguments.done":
+			doneArguments = gjson.Get(event, "arguments").String()
+		}
+	}
+	require.JSONEq(t, `{"value":"hello"}`, arguments.String())
+	require.JSONEq(t, `{"value":"hello"}`, doneArguments)
 }
 
 func TestOaiChatToResponsesStreamHandlerRestoresCodexCustomToolCall(t *testing.T) {

@@ -201,6 +201,9 @@ func normalizeRequestPluginInstances(instances []request_plugin_setting.Instance
 		}
 	}
 	for _, instance := range instances {
+		if instance.ManagedBy == request_plugin_setting.RetiredPolicyOwner {
+			continue
+		}
 		instance.Name = strings.TrimSpace(instance.Name)
 		if instance.Name == "" || utf8.RuneCountInString(instance.Name) > 64 {
 			return nil, common.NewMessage("Request plugin instance names must be 1 to 64 characters")
@@ -341,6 +344,10 @@ func DryRunRequestPlugins(c *gin.Context) {
 		normalized, err := normalizeRequestPluginInstances([]request_plugin_setting.Instance{instance})
 		if err != nil {
 			common.ApiErrorStatus(c, http.StatusBadRequest, err)
+			return
+		}
+		if len(normalized) != 1 {
+			common.ApiErrorStatus(c, http.StatusBadRequest, common.NewMessage("Invalid parameters"))
 			return
 		}
 		input.Instance = &normalized[0]

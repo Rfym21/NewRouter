@@ -8,7 +8,6 @@ import (
 	"new-router/common"
 	"new-router/constant"
 	"new-router/logger"
-	"new-router/pkg/anonymizer"
 	relaycommon "new-router/relay/common"
 	"new-router/relay/helper"
 	"new-router/relaykit/dto"
@@ -37,16 +36,9 @@ func OaiResponsesHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http
 	}
 
 	info.ObserveResponseModel(responsesResponse.Model)
-	if err := anonymizer.ObserveResponse(c, responseBody); err != nil {
-		return nil, types.NewError(err, types.ErrorCodeBadResponseBody, types.ErrOptionWithSkipRetry())
-	}
 	responseBody = rewriteSGLangResponsesCreatedAt(info, responseBody, "created_at", responsesResponse.CreatedAt)
 
 	// 写入新的 response body
-	responseBody, err = deanonymizeResponseBytes(c, responseBody)
-	if err != nil {
-		return nil, types.NewError(err, types.ErrorCodeBadResponseBody)
-	}
 	responseBody = relaycommon.ApplyResponseModelNameBytes(responseBody, info)
 	service.IOCopyBytesGracefully(c, resp, responseBody)
 
@@ -83,20 +75,6 @@ func OaiResponsesStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp
 	defer service.CloseResponseBodyGracefully(resp)
 
 	accumulator := service.NewResponsesUsageAccumulator(info)
-	restorer := anonymizer.FromContext(c).NewResponsesStreamRestorer()
-	var streamErr *types.NewAPIError
-	sendRestored := func(messages [][]byte) error {
-		for _, message := range messages {
-			var event dto.ResponsesStreamResponse
-			if err := common.Unmarshal(message, &event); err != nil {
-				return err
-			}
-			if err := sendResponsesStreamData(c, info, event, string(message)); err != nil {
-				return err
-			}
-		}
-		return nil
-	}
 	helper.StreamScannerHandler(c, resp, info, func(data string, sr *helper.StreamResult) {
 		var event dto.ResponsesStreamResponse
 		if err := common.UnmarshalJsonStr(data, &event); err != nil {
@@ -104,22 +82,11 @@ func OaiResponsesStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp
 			sr.Error(err)
 			return
 		}
-		// Upstream usage and model declarations are observed exactly once,
-		// before restoring text or synthesizing residual events.
 		accumulator.Observe(&event, common.StringToByteSlice(data))
-		if err := anonymizer.ObserveResponse(c, []byte(data)); err != nil {
-			streamErr = types.NewError(err, types.ErrorCodeBadResponseBody, types.ErrOptionWithSkipRetry())
-			sr.Stop(streamErr)
-			return
-		}
 		if event.Response != nil {
 			data = string(rewriteSGLangResponsesCreatedAt(info, []byte(data), "response.created_at", event.Response.CreatedAt))
 		}
-		messages, err := restorer.Restore([]byte(data))
-		if err == nil {
-			err = sendRestored(messages)
-		}
-		if err != nil {
+		if err := sendResponsesStreamData(c, info, event, data); err != nil {
 			sr.Stop(err)
 			return
 		}
@@ -129,18 +96,9 @@ func OaiResponsesStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp
 			sr.Done()
 		}
 	})
-	// Drain only held tails on abnormal EOF. Accounting remains upstream-only.
-	messages, err := restorer.Flush()
-	if err == nil {
-		err = sendRestored(messages)
-	}
-	if err != nil {
-		info.StreamStatus.RecordError(err.Error())
-		info.StreamStatus.SetEndReason(relaycommon.StreamEndReasonHandlerStop, err)
-	}
 	common.SetContextKey(c, constant.ContextKeyResponseStreamStatus, info.StreamStatus)
 	info.StreamStatus.RequireTerminal()
-	return accumulator.Finish(), streamErr
+	return accumulator.Finish(), nil
 }
 
 func rewriteSGLangResponsesCreatedAt(info *relaycommon.RelayInfo, payload []byte, path string, createdAt dto.IntValue) []byte {

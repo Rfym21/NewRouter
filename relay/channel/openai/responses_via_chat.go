@@ -7,10 +7,8 @@ import (
 	"strconv"
 
 	"github.com/gin-gonic/gin"
-	"github.com/tidwall/gjson"
 	"new-router/common"
 	"new-router/logger"
-	"new-router/pkg/anonymizer"
 	relaycommon "new-router/relay/common"
 	"new-router/relay/helper"
 	"new-router/relaykit/dto"
@@ -62,11 +60,6 @@ func OaiChatToResponsesHandler(c *gin.Context, info *relaycommon.RelayInfo, resp
 		return nil, types.NewOpenAIError(err, types.ErrorCodeJsonMarshalFailed, http.StatusInternalServerError)
 	}
 
-	responseBody, err = deanonymizeResponseBytes(c, responseBody)
-	if err != nil {
-		return nil, types.NewError(err, types.ErrorCodeBadResponseBody)
-	}
-
 	responseBody = relaycommon.ApplyResponseModelNameBytes(responseBody, info)
 	service.IOCopyBytesGracefully(c, resp, responseBody)
 	return usage, nil
@@ -92,39 +85,19 @@ func OaiChatToResponsesStreamHandler(c *gin.Context, info *relaycommon.RelayInfo
 	// told about with response.failed.
 	var upstreamFailure *types.NewAPIError
 
-	restorer := anonymizer.FromContext(c).NewResponsesStreamRestorer()
-
-	writeEvent := func(data []byte) bool {
-		eventType := gjson.GetBytes(data, "type").String()
-		if err := helper.ResponseChunkData(c, dto.ResponsesStreamResponse{Type: eventType}, relaycommon.ApplyResponseModelNameString(string(data), info)); err != nil {
-			if c.Request.Context().Err() != nil {
-				info.StreamStatus.SetEndReason(relaycommon.StreamEndReasonClientGone, err)
-				return false
-			}
-			streamErr = types.NewOpenAIError(err, types.ErrorCodeBadResponse, http.StatusInternalServerError)
-			return false
-		}
-		return true
-	}
 	sendEvent := func(event relayconvert.ChatToResponsesStreamEvent) bool {
 		data, err := common.Marshal(event.Payload)
 		if err != nil {
 			streamErr = types.NewOpenAIError(err, types.ErrorCodeJsonMarshalFailed, http.StatusInternalServerError)
 			return false
 		}
-		if err := anonymizer.ObserveResponse(c, data); err != nil {
-			streamErr = types.NewError(err, types.ErrorCodeBadResponseBody, types.ErrOptionWithSkipRetry())
-			return false
-		}
-		messages, err := restorer.Restore(data)
-		if err != nil {
-			streamErr = types.NewError(err, types.ErrorCodeBadResponseBody)
-			return false
-		}
-		for _, message := range messages {
-			if !writeEvent(message) {
+		if err := sendResponsesStreamData(c, info, dto.ResponsesStreamResponse{Type: event.Type}, string(data)); err != nil {
+			if c.Request.Context().Err() != nil {
+				info.StreamStatus.SetEndReason(relaycommon.StreamEndReasonClientGone, err)
 				return false
 			}
+			streamErr = types.NewOpenAIError(err, types.ErrorCodeBadResponse, http.StatusInternalServerError)
+			return false
 		}
 		return true
 	}
@@ -211,18 +184,6 @@ func OaiChatToResponsesStreamHandler(c *gin.Context, info *relaycommon.RelayInfo
 
 	if streamErr != nil {
 		return nil, streamErr
-	}
-
-	// Transform only at the outgoing event boundary so converter usage
-	// estimates and frozen billing data always contain upstream text.
-	if messages, err := restorer.Flush(); err != nil {
-		return nil, types.NewError(err, types.ErrorCodeBadResponseBody)
-	} else {
-		for _, message := range messages {
-			if !writeEvent(message) {
-				return nil, streamErr
-			}
-		}
 	}
 
 	usage := state.Usage()

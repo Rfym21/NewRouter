@@ -41,28 +41,6 @@ export async function getSystemOptions() {
   return res.data
 }
 
-export type AnonymizationRule = {
-  name: string
-  mode: 'literal' | 'regex'
-  pattern: string
-  enabled: boolean
-  entity_type?: string
-  capture_group?: number
-}
-
-export type AnonymizationPreview = {
-  match_count?: number
-  truncated?: boolean
-  matches: Array<{
-    text: string
-    entity_type: string
-    rule_name?: string
-    start: number
-    end: number
-  }>
-  anonymized: string
-}
-
 export type ClientUserAgentPreview = {
   key: string
   name: string
@@ -77,18 +55,6 @@ export async function previewClientUserAgent(userAgent: string) {
     message?: string
     data: ClientUserAgentPreview
   }>('/api/option/client-ua/preview', { user_agent: userAgent })
-  return requireServerSuccess(response.data).data
-}
-
-export async function previewAnonymization(
-  request: { rules: AnonymizationRule[]; text: string },
-  signal?: AbortSignal
-) {
-  const response = await api.post<{
-    success: boolean
-    message?: string
-    data: AnonymizationPreview
-  }>('/api/option/anonymization/preview', request, { signal })
   return requireServerSuccess(response.data).data
 }
 

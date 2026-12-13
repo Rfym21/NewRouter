@@ -88,17 +88,6 @@ const OPERATIONS_SECTIONS = [
             '2025-04-01-preview',
           'runtime_setting.max_file_download_mb':
             settings['runtime_setting.max_file_download_mb'] ?? 64,
-          'runtime_setting.anonymization_local_ner_model_dir':
-            settings['runtime_setting.anonymization_local_ner_model_dir'] ?? '',
-          'runtime_setting.anonymization_presidio_url':
-            settings['runtime_setting.anonymization_presidio_url'] ?? '',
-          'runtime_setting.anonymization_context_ttl_seconds':
-            settings['runtime_setting.anonymization_context_ttl_seconds'] ??
-            3600,
-          'runtime_setting.anonymization_max_contexts':
-            settings['runtime_setting.anonymization_max_contexts'] ?? 1024,
-          'runtime_setting.anonymization_max_context_kb':
-            settings['runtime_setting.anonymization_max_context_kb'] ?? 4096,
           'runtime_setting.force_stream_option_enabled':
             settings['runtime_setting.force_stream_option_enabled'] ?? true,
           'runtime_setting.count_token_enabled':

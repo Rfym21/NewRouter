@@ -32,7 +32,6 @@ import dayjs from '@/lib/dayjs'
 import { formatLogQuota, formatTimestampToDate } from '@/lib/format'
 
 import type { UsageLog } from '../data/schema'
-import { getAnonymizationCount } from '../lib/anonymization'
 import { formatModelName, logTokenName, parseLogOther } from '../lib/format'
 import {
   getLogTypeConfig,
@@ -148,7 +147,6 @@ export function CommonLogMobileCard<TData>(props: {
   const costCell = props.cells.get('quota')
   const contentCell = props.cells.get('content')
   const channelCell = props.cells.get('channel')
-  const anonymizationCell = props.cells.get('anonymization_count')
   const cacheRead = other?.cache_tokens || 0
   const cacheWrite =
     (other?.cache_creation_tokens_5m || 0) +
@@ -368,14 +366,6 @@ export function CommonLogMobileCard<TData>(props: {
                 </span>
               )}
             </>
-          )}
-        </div>
-      )}
-      {anonymizationCell && getAnonymizationCount(other) > 0 && (
-        <div>
-          {flexRender(
-            anonymizationCell.column.columnDef.cell,
-            anonymizationCell.getContext()
           )}
         </div>
       )}

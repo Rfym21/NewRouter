@@ -1,7 +1,6 @@
 package relay
 
 import (
-	"bytes"
 	"fmt"
 	"io"
 	"net/http"
@@ -107,39 +106,13 @@ func TextHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *types
 		if newAPIError = requestplugin.PassThrough(c, info, storage); newAPIError != nil {
 			return newAPIError
 		}
-		if anonymizerSession(c, info) != nil {
-			jsonData, err := storage.Bytes()
-			if err != nil {
-				return types.NewErrorWithStatusCode(err, types.ErrorCodeReadRequestBodyFailed, http.StatusBadRequest, types.ErrOptionWithSkipRetry())
+		if common.DebugEnabled {
+			if debugBytes, bErr := storage.Bytes(); bErr == nil {
+				logger.LogDebug(c, "requestBody: %s", debugBytes)
 			}
-			jsonData, err = anonymizeRelayRequestJSON(c, info, types.RelayFormatOpenAI, jsonData)
-			if err != nil {
-				return types.NewError(err, types.ErrorCodeConvertRequestFailed, types.ErrOptionWithSkipRetry())
-			}
-			logger.LogDebug(c, "requestBody: %s", jsonData)
-			requestBody = bytes.NewBuffer(jsonData)
-		} else {
-			if common.DebugEnabled {
-				if debugBytes, bErr := storage.Bytes(); bErr == nil {
-					logger.LogDebug(c, "requestBody: %s", debugBytes)
-				}
-			}
-			requestBody = common.NewReplayableBodyReader(storage)
 		}
+		requestBody = common.NewReplayableBodyReader(storage)
 	} else {
-		if anonymizerSession(c, info) != nil {
-			jsonData, err := common.Marshal(request)
-			if err != nil {
-				return types.NewError(err, types.ErrorCodeJsonMarshalFailed, types.ErrOptionWithSkipRetry())
-			}
-			jsonData, err = anonymizeRelayRequestJSON(c, info, types.RelayFormatOpenAI, jsonData)
-			if err != nil {
-				return types.NewError(err, types.ErrorCodeConvertRequestFailed, types.ErrOptionWithSkipRetry())
-			}
-			if err := common.Unmarshal(jsonData, request); err != nil {
-				return types.NewError(err, types.ErrorCodeConvertRequestFailed, types.ErrOptionWithSkipRetry())
-			}
-		}
 		convertedRequest, err := adaptor.ConvertOpenAIRequest(c, info, request)
 		if err != nil {
 			return newConvertRequestFailedError(c, info, err)
@@ -173,11 +146,6 @@ func TextHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *types
 		}
 		if newAPIError = requestplugin.Egress(c, info, jsonData); newAPIError != nil {
 			return newAPIError
-		}
-
-		jsonData, err = anonymizeRelayRequestJSON(c, info, info.GetFinalRequestRelayFormat(), jsonData)
-		if err != nil {
-			return types.NewError(err, types.ErrorCodeConvertRequestFailed, types.ErrOptionWithSkipRetry())
 		}
 
 		logger.LogDebug(c, "text request body: %s", jsonData)

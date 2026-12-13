@@ -36,17 +36,29 @@ import { toast } from 'sonner'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 import * as logExportApi from '@/features/log-export/api'
+import { api } from '@/lib/api'
 import { ROLE } from '@/lib/roles'
 import { STATUS_QUERY_KEY } from '@/lib/status-query'
 import { useAuthStore } from '@/stores/auth-store'
 
-import { ExportLogsDialog } from '../dialogs/export-logs-dialog'
-import { UsageLogsProvider } from '../usage-logs-provider'
+import { UsageLogs } from '../..'
 
 const DAY_MS = 24 * 60 * 60 * 1000
 const createObjectURL = vi.fn((_blob: Blob) => 'blob:logs')
 
 beforeEach(() => {
+  vi.spyOn(window, 'scrollTo').mockImplementation(() => {})
+  vi.spyOn(api, 'get').mockImplementation(async (url) => {
+    let data: unknown = {}
+    if (url === '/api/group/' || url === '/api/subscription/admin/plans') {
+      data = []
+    } else if (url.startsWith('/api/log')) {
+      data = url.includes('/stat')
+        ? { quota: 0, rpm: 0, tpm: 0 }
+        : { items: [], total: 0 }
+    }
+    return { data: { success: true, data } }
+  })
   Object.defineProperty(URL, 'createObjectURL', {
     configurable: true,
     value: createObjectURL,
@@ -87,12 +99,7 @@ function renderExport(options: {
   const logs = createRoute({
     getParentRoute: () => auth,
     path: '/usage-logs/$section',
-    component: () => (
-      <UsageLogsProvider>
-        <h1>Common Logs</h1>
-        <ExportLogsDialog />
-      </UsageLogsProvider>
-    ),
+    component: UsageLogs,
     validateSearch: (search: Record<string, unknown>) => search,
   })
   const query = new URLSearchParams(
@@ -132,7 +139,7 @@ it('hides Export from users when the administrator turned user export off', asyn
     search: recentRange(),
   })
 
-  await screen.findByRole('heading', { name: 'Common Logs' })
+  await screen.findByRole('button', { name: 'Export Records' })
   expect(screen.queryByRole('button', { name: 'Export' })).toBeNull()
 })
 

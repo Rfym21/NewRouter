@@ -12,7 +12,6 @@ import (
 
 	"new-router/common"
 	"new-router/logger"
-	"new-router/pkg/anonymizer"
 	"new-router/relay/channel"
 	"new-router/relay/channel/claude"
 	"new-router/relay/channel/requestrepair"
@@ -477,11 +476,6 @@ func handleNovaRequest(c *gin.Context, info *relaycommon.RelayInfo, a *Adaptor) 
 	}
 
 	// 构造OpenAI格式响应
-	novaText := novaResp.Output.Message.Content[0].Text
-	// 还原匿名化代理值（Nova 走独立响应构造，不经 claude/openai handler 的还原路径）。
-	if session := anonymizer.FromContext(c); session != nil {
-		novaText = session.DeanonymizeString(novaText)
-	}
 	response := dto.OpenAITextResponse{
 		Id:      helper.GetResponseID(c),
 		Object:  "chat.completion",
@@ -491,7 +485,7 @@ func handleNovaRequest(c *gin.Context, info *relaycommon.RelayInfo, a *Adaptor) 
 			Index: 0,
 			Message: dto.Message{
 				Role:    "assistant",
-				Content: novaText,
+				Content: novaResp.Output.Message.Content[0].Text,
 			},
 			FinishReason: "stop",
 		}},

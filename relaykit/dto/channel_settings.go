@@ -32,8 +32,6 @@ type ChannelSettings struct {
 	TaskExtendPluginKeys []string `json:"task_extend_plugin_keys,omitempty"`
 	// EmptyResponseNoBillingEnabled inherits the global setting when nil and overrides it otherwise.
 	EmptyResponseNoBillingEnabled *bool `json:"empty_response_no_billing_enabled,omitempty"`
-	// AnonymizationEnabled inherits the global anonymization setting when nil and overrides it otherwise.
-	AnonymizationEnabled *bool `json:"anonymization_enabled,omitempty"`
 	// SensitiveCheckEnabled inherits the global prompt filter when nil and overrides it otherwise.
 	SensitiveCheckEnabled *bool `json:"sensitive_check_enabled,omitempty"`
 	// SensitiveMode selects the channel word-list strategy: inherit, modify, or override.
@@ -75,15 +73,6 @@ func (s ChannelSettings) ShouldCheckSensitive(globalEnabled bool) bool {
 		return globalEnabled
 	}
 	return *s.SensitiveCheckEnabled
-}
-
-// ShouldAnonymize resolves the channel anonymization override against the global setting.
-// A nil AnonymizationEnabled inherits globalEnabled; an explicit true/false forces the result.
-func (s ChannelSettings) ShouldAnonymize(globalEnabled bool) bool {
-	if s.AnonymizationEnabled == nil {
-		return globalEnabled
-	}
-	return *s.AnonymizationEnabled
 }
 
 // EffectiveSensitiveWords resolves the channel word-list strategy against the global list.

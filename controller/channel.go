@@ -29,6 +29,7 @@ import (
 	"new-router/service/authz"
 	"new-router/setting/request_plugin_setting"
 
+	"github.com/MoeForge/moego/ojson"
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
 )
@@ -793,6 +794,28 @@ func validateChannel(channel *model.Channel, isAdd bool) error {
 		for _, instance := range request_plugin_setting.GetInstances() {
 			saved[instance.ID] = true
 		}
+		bindings := slices.DeleteFunc(setting.RequestPlugins, func(id string) bool {
+			if saved[id] {
+				return false
+			}
+			if id == "rp_anonymizer_global" {
+				return true
+			}
+			suffix, found := strings.CutPrefix(id, "rp_anonymizer_ch")
+			if !found {
+				return false
+			}
+			channelID, err := strconv.Atoi(suffix)
+			return err == nil && channelID > 0 && strconv.Itoa(channelID) == suffix
+		})
+		if len(bindings) != len(setting.RequestPlugins) {
+			updated, err := ojson.Set(*channel.Setting, "request_plugins", bindings)
+			if err != nil {
+				return err
+			}
+			channel.Setting = &updated
+			setting.RequestPlugins = bindings
+		}
 		bound := make(map[string]bool, len(setting.RequestPlugins))
 		for _, id := range setting.RequestPlugins {
 			if !saved[id] {
@@ -1114,7 +1137,6 @@ func AddChannel(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
-	// A new channel may carry its own sensitive-word or anonymization policy.
 	rebuildManagedPolicies()
 	createAudit := map[string]any{
 		"name":  addChannelRequest.Channel.Name,
@@ -1170,8 +1192,6 @@ func DeleteChannel(c *gin.Context) {
 		service.RevokeDeletedChannelCredentials([]*model.Channel{existing})
 	}
 	model.InitChannelCache()
-	// Drop the deleted channel from the managed sensitive-word and
-	// anonymization policies.
 	rebuildManagedPolicies()
 	if channelLookupFailed {
 		service.ResetProxyClientCache()
@@ -1380,8 +1400,6 @@ func DeleteChannelBatch(c *gin.Context) {
 	}
 	service.RevokeDeletedChannelCredentials(revoked)
 	model.InitChannelCache()
-	// Drop the deleted channels from the managed sensitive-word and
-	// anonymization policies.
 	rebuildManagedPolicies()
 	if deletedCount > 0 {
 		service.ResetProxyClientCache()
@@ -1653,8 +1671,6 @@ func UpdateChannel(c *gin.Context) {
 		return
 	}
 	model.InitChannelCache()
-	// The channel's sensitive-word or anonymization policy may have changed
-	// with the channel.
 	rebuildManagedPolicies()
 	if proxyChanged {
 		service.InvalidateProxyClient(originProxy)

@@ -74,7 +74,6 @@ const CONFIGURATION_BLOCKS = {
       'system_prompt_override',
       'empty_response_no_billing_mode',
       'sensitive_check_mode',
-      'anonymization_mode',
       'sensitive_mode',
       'sensitive_added_words',
       'sensitive_removed_words',
@@ -204,7 +203,6 @@ export function getChannelConfigurationState(
       values.system_prompt_override ||
       values.empty_response_no_billing_mode !== 'inherit' ||
       values.sensitive_check_mode !== 'inherit' ||
-      values.anonymization_mode !== 'inherit' ||
       values.sensitive_mode !== 'inherit' ||
       values.force_cache_enabled ||
       values.force_cache_1h_enabled ||

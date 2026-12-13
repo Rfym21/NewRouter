@@ -21,7 +21,6 @@ import userEvent from '@testing-library/user-event'
 import i18next from 'i18next'
 import { afterEach, expect, test, vi } from 'vitest'
 
-import { DatePicker } from '../date-picker'
 import { DateTimePicker } from '../datetime-picker'
 
 vi.mock('@/components/ui/calendar', () => ({
@@ -48,27 +47,15 @@ afterEach(async () => {
   await act(() => i18next.changeLanguage('en'))
 })
 
-test('uses Chinese calendar locales for zhCN and zhTW in both date pickers', async () => {
-  await setInterfaceLanguage('zhCN')
-  const datePicker = render(
-    <DatePicker selected={selected} onSelect={() => undefined} />
-  )
-  expect(await openCalendar()).toHaveTextContent('zh-CN')
-  datePicker.unmount()
-
-  const dateTimePicker = render(
-    <DateTimePicker value={selected} onChange={() => undefined} />
-  )
-  expect(await openCalendar()).toHaveTextContent('zh-CN')
-  dateTimePicker.unmount()
-
-  await setInterfaceLanguage('zhTW')
-  render(<DatePicker selected={selected} onSelect={() => undefined} />)
-  expect(await openCalendar()).toHaveTextContent('zh-TW')
-})
-
-test('keeps French on the French calendar locale', async () => {
-  await setInterfaceLanguage('fr')
-  render(<DatePicker selected={selected} onSelect={() => undefined} />)
-  expect(await openCalendar()).toHaveTextContent('fr')
-})
+test.each([
+  ['zhCN', 'zh-CN'],
+  ['zhTW', 'zh-TW'],
+  ['fr', 'fr'],
+])(
+  'uses the %s calendar locale in DateTimePicker',
+  async (language, locale) => {
+    await setInterfaceLanguage(language)
+    render(<DateTimePicker value={selected} onChange={() => undefined} />)
+    expect(await openCalendar()).toHaveTextContent(locale)
+  }
+)

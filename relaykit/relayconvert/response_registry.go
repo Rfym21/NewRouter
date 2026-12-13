@@ -73,11 +73,7 @@ type responseConverterRoute struct {
 	to   types.RelayFormat
 }
 
-// ResponseStreamTransform rewrites each converter step output before the next step.
-type ResponseStreamTransform func(step ResponseStep, value any) (any, error)
-
 type ResponseStreamOptions struct {
-	Transform    ResponseStreamTransform
 	ID           string
 	Model        string
 	Created      int64
@@ -103,7 +99,6 @@ type ResponseStreamState struct {
 	Quality   ResponseConverterQuality
 	Steps     []ResponseStep
 
-	transform          ResponseStreamTransform
 	specs              []ResponseConverterSpec
 	stepStates         []any
 	usage              *dto.Usage
@@ -308,9 +303,8 @@ func NewResponseStreamState(from types.RelayFormat, target types.RelayFormat, op
 	}
 	if from == target {
 		return &ResponseStreamState{
-			From:      from,
-			To:        target,
-			transform: options.Transform,
+			From: from,
+			To:   target,
 		}, nil
 	}
 
@@ -394,10 +388,6 @@ func FinalizeStreamResponse(c context.Context, info convmeta.Meta, state *Respon
 		}
 		if len(finalValues) == 0 {
 			continue
-		}
-		finalValues, err = transformResponseStreamValues(state, spec, finalValues)
-		if err != nil {
-			return nil, err
 		}
 		current, currentUsage, err := executeResponseStreamSteps(c, info, state, finalValues, i+1)
 		if err != nil {
@@ -611,24 +601,7 @@ func newResponseStreamStateFromSpec(from types.RelayFormat, target types.RelayFo
 		Steps:      resultSteps,
 		specs:      steps,
 		stepStates: stepStates,
-		transform:  options.Transform,
 	}, nil
-}
-
-func transformResponseStreamValues(state *ResponseStreamState, spec ResponseConverterSpec, values []any) ([]any, error) {
-	if state == nil || state.transform == nil || len(values) == 0 {
-		return values, nil
-	}
-	step := ResponseStep{Converter: spec.ID, From: spec.From, To: spec.To}
-	transformed := make([]any, 0, len(values))
-	for _, value := range values {
-		next, err := state.transform(step, value)
-		if err != nil {
-			return nil, err
-		}
-		transformed = append(transformed, next)
-	}
-	return transformed, nil
 }
 
 func executeResponseStreamSteps(c context.Context, info convmeta.Meta, state *ResponseStreamState, values []any, start int) ([]any, *dto.Usage, error) {
@@ -646,10 +619,6 @@ func executeResponseStreamSteps(c context.Context, info convmeta.Meta, state *Re
 			if stepUsage != nil {
 				usage = stepUsage
 				state.rememberUsage(stepUsage)
-			}
-			stepValues, err = transformResponseStreamValues(state, spec, stepValues)
-			if err != nil {
-				return nil, nil, err
 			}
 			next = append(next, stepValues...)
 		}

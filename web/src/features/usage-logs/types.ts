@@ -201,8 +201,6 @@ export type RequestPluginAdminStep = {
 }
 
 export interface LogOtherData {
-  // Count only; anonymized values and replacement mappings are never logged.
-  anonymization_count?: number
   // The request client detected from User-Agent: category and icon token.
   client_category?: string
   client_icon?: string

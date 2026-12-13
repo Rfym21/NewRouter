@@ -15,6 +15,8 @@ const InstancesOption = "request_plugin_setting.instances"
 // SharedConfigsOption is the option key of the plugin shared configs.
 const SharedConfigsOption = "request_plugin_setting.shared_configs"
 
+const RetiredPolicyOwner = "anonymization-policy"
+
 // Instance is one configured use of a request plugin. Global instances run
 // on every request, group instances on the requests of their groups, and a
 // channel runs the instances its request_plugins setting lists. Models
@@ -68,6 +70,9 @@ func (list *Instances) UnmarshalJSON(data []byte) error {
 	if err := common.Unmarshal(data, &decoded); err != nil {
 		return err
 	}
+	decoded = slices.DeleteFunc(decoded, func(instance Instance) bool {
+		return instance.ManagedBy == RetiredPolicyOwner
+	})
 	// Lists saved before models existed read as every model.
 	for index := range decoded {
 		if decoded[index].Models == nil {

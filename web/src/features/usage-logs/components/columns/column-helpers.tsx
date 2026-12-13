@@ -17,55 +17,17 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import type { ColumnDef } from '@tanstack/react-table'
-import { Zap } from 'lucide-react'
-/* eslint-disable react-refresh/only-export-components */
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { DataTableColumnHeader } from '@/components/data-table'
 import { StatusBadge } from '@/components/status-badge'
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipProvider,
-  TooltipTrigger,
-} from '@/components/ui/tooltip'
-import { formatTimestampToDate, formatTokens } from '@/lib/format'
+import { formatTimestampToDate } from '@/lib/format'
 import { translateServerText } from '@/lib/server-error-message'
 import { cn } from '@/lib/utils'
 
 import { formatDuration } from '../../lib/format'
 import { FailReasonDialog } from '../dialogs/fail-reason-dialog'
-
-/**
- * Cache tooltip component for token display
- */
-export function CacheTooltip({
-  tokens,
-  label,
-  color,
-}: {
-  tokens: number
-  label: string
-  color: string
-}) {
-  if (tokens <= 0) return null
-
-  return (
-    <TooltipProvider>
-      <Tooltip>
-        <TooltipTrigger
-          render={<Zap className={`size-3 flex-shrink-0 ${color}`} />}
-        />
-        <TooltipContent side='top'>
-          <p className='text-xs'>
-            {label}: {formatTokens(tokens)}
-          </p>
-        </TooltipContent>
-      </Tooltip>
-    </TooltipProvider>
-  )
-}
 
 // ============================================================================
 // Column Definition Factories

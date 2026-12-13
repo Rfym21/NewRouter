@@ -18,7 +18,6 @@ import (
 	"new-router/common"
 	"new-router/constant"
 	"new-router/logger"
-	"new-router/pkg/anonymizer"
 	"new-router/relay/channel/openai"
 	relaycommon "new-router/relay/common"
 	"new-router/relay/helper"
@@ -331,11 +330,6 @@ func geminiStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http
 			sr.Stop(streamErr)
 			return
 		}
-		if err := anonymizer.ObserveResponse(c, []byte(data)); err != nil {
-			streamErr = err
-			sr.Stop(streamErr)
-			return
-		}
 
 		if len(geminiResponse.Candidates) == 0 && geminiResponse.PromptFeedback != nil && geminiResponse.PromptFeedback.BlockReason != nil {
 			info.PerformanceBusinessRejection = true
@@ -423,17 +417,7 @@ func GeminiChatStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *
 	toolCallIndexByChoice := make(map[int]map[string]int)
 	nextToolCallIndexByChoice := make(map[int]int)
 
-	restorer := anonymizer.FromContext(c).NewStreamRestorer()
-
 	usage, err := geminiStreamHandler(c, info, resp, func(data string, geminiResponse *dto.GeminiChatResponse) bool {
-		// Restore native part slots before conversion merges them into chat choices.
-		// geminiStreamHandler has already observed the untouched upstream usage.
-		if restorer != nil {
-			restored, restoreErr := deanonymizeGeminiNativeChunk(c, data, restorer)
-			if restoreErr != nil || common.Unmarshal([]byte(restored), geminiResponse) != nil {
-				return false
-			}
-		}
 		response, isStop := streamResponseGeminiChat2OpenAI(geminiResponse)
 
 		response.Id = id
@@ -534,24 +518,6 @@ func GeminiChatStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *
 		return true
 	})
 
-	// Restore tails before emitting the terminal/usage frame.
-	frames, flushErr := flushGeminiNativeRestored(c, restorer)
-	if flushErr != nil {
-		return usage, types.NewError(flushErr, types.ErrorCodeBadResponseBody)
-	}
-	for _, frame := range frames {
-		var native dto.GeminiChatResponse
-		if decodeErr := common.Unmarshal(frame, &native); decodeErr != nil {
-			continue
-		}
-		chunk, _ := streamResponseGeminiChat2OpenAI(&native)
-		chunk.Id, chunk.Created, chunk.Model = id, createAt, info.UpstreamModelName
-		if flushErr := handleStream(c, info, chunk); flushErr != nil {
-			logger.LogError(c, "gemini openai residual flush failed: "+flushErr.Error())
-			break
-		}
-	}
-
 	if err != nil {
 		return usage, err
 	}
@@ -576,9 +542,6 @@ func GeminiChatHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.R
 	responseBody, err := io.ReadAll(resp.Body)
 	if err != nil {
 		return nil, types.NewOpenAIError(err, types.ErrorCodeBadResponseBody, http.StatusInternalServerError)
-	}
-	if err := anonymizer.ObserveResponse(c, responseBody); err != nil {
-		return nil, types.NewError(err, types.ErrorCodeBadResponseBody)
 	}
 	service.CloseResponseBodyGracefully(resp)
 	logger.LogDebug(c, "Gemini response body: %s", responseBody)
@@ -655,9 +618,6 @@ func GeminiChatHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.R
 	}
 
 	responseBody = relaycommon.ApplyResponseModelNameBytes(responseBody, info)
-	if restored, deanonErr := deanonymizeResponseBytes(c, responseBody); deanonErr == nil {
-		responseBody = restored
-	}
 	service.IOCopyBytesGracefully(c, resp, responseBody)
 
 	return &usage, nil

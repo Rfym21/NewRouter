@@ -2070,6 +2070,7 @@ export function parseTaskResult() { return {}; }`,
 	// An older console still sends required; the plugin decides failures now.
 	code, body := call(UpdateRequestPluginInstances, http.MethodPut, `{"instances":[
 		{"name":" First ","plugin":"rp-api","enabled":true,"required":true,"global":true},
+		{"name":"Retired","plugin":"builtin-anonymizer","enabled":true,"managed_by":"anonymization-policy"},
 		{"id":"rp_keepme1","name":"Second","plugin":"rp-api","groups":["vip"],"models":[" gpt-4o ","gpt-4o","claude"],"config":{"limit":5}},
 		{"name":"Gone","plugin":"missing"}]}`)
 	require.Equal(t, http.StatusOK, code, body)
@@ -2138,6 +2139,7 @@ export function parseTaskResult() { return {}; }`,
 	assert.NotContains(t, body, `"reply"`)
 	assert.Contains(t, body, `"reasoning_effort_before":""`)
 	for _, bad := range []string{`{"format":"openai","model":"gpt"}`, `{"format":"openai","model":"gpt","body":[1]}`, `{"model":"gpt","body":{}}`, `{"format":"openai","model":"gpt","body":{},"channel_id":99}`,
+		`{"format":"openai","model":"gpt","body":{},"instance":{"plugin":"builtin-anonymizer","managed_by":"anonymization-policy"}}`,
 		`{"format":"openai","model":"gpt","body":{},"reply":"` + strings.Repeat("a", 16<<10+1) + `"}`} {
 		code, body = call(DryRunRequestPlugins, http.MethodPost, bad)
 		assert.Equal(t, http.StatusBadRequest, code, bad)

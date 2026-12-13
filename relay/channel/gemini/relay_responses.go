@@ -11,7 +11,6 @@ import (
 	"new-router/common"
 	"new-router/constant"
 	"new-router/logger"
-	"new-router/pkg/anonymizer"
 	relaycommon "new-router/relay/common"
 	"new-router/relay/helper"
 	"new-router/relaykit/dto"
@@ -26,9 +25,6 @@ func GeminiResponsesHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *h
 	responseBody, err := io.ReadAll(resp.Body)
 	if err != nil {
 		return nil, types.NewOpenAIError(err, types.ErrorCodeBadResponseBody, http.StatusInternalServerError)
-	}
-	if err := anonymizer.ObserveResponse(c, responseBody); err != nil {
-		return nil, types.NewError(err, types.ErrorCodeBadResponseBody)
 	}
 	logger.LogDebug(c, "Gemini responses response body: %s", responseBody)
 
@@ -79,9 +75,6 @@ func GeminiResponsesHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *h
 	responseBody, err = common.Marshal(responsesResp)
 	if err != nil {
 		return nil, types.NewOpenAIError(err, types.ErrorCodeJsonMarshalFailed, http.StatusInternalServerError)
-	}
-	if restored, deanonErr := deanonymizeResponseBytes(c, responseBody); deanonErr == nil {
-		responseBody = restored
 	}
 	service.IOCopyBytesGracefully(c, resp, responseBody)
 	return &usage, nil
@@ -155,36 +148,10 @@ func GeminiResponsesStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, r
 		return true
 	}
 
-	restorer := anonymizer.FromContext(c).NewStreamRestorer()
-	usage, streamAPIError := geminiStreamHandler(c, info, resp, func(data string, geminiResponse *dto.GeminiChatResponse) bool {
-		if restorer != nil {
-			restored, err := deanonymizeGeminiNativeChunk(c, data, restorer)
-			if err == nil {
-				err = common.Unmarshal([]byte(restored), geminiResponse)
-			}
-			if err != nil {
-				streamErr = types.NewOpenAIError(err, types.ErrorCodeBadResponseBody, http.StatusInternalServerError)
-				return false
-			}
-		}
+	usage, streamAPIError := geminiStreamHandler(c, info, resp, func(_ string, geminiResponse *dto.GeminiChatResponse) bool {
 		hostedBridge.Observe(geminiResponse)
 		return sendChunk(geminiResponse)
 	})
-	// Restore held parts before terminal failure/finalization, including EOF.
-	frames, flushErr := flushGeminiNativeRestored(c, restorer)
-	if flushErr != nil {
-		return usage, types.NewError(flushErr, types.ErrorCodeBadResponseBody)
-	}
-	for _, frame := range frames {
-		chunk := &dto.GeminiChatResponse{}
-		if err := common.Unmarshal(frame, chunk); err != nil {
-			continue
-		}
-		if !sendChunk(chunk) {
-			return usage, streamErr
-		}
-	}
-
 	if streamAPIError != nil {
 		if failResponsesStream(streamAPIError) && streamErr == nil {
 			return usage, nil

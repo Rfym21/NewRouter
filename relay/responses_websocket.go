@@ -18,10 +18,8 @@ import (
 	appconstant "new-router/constant"
 	appdto "new-router/dto"
 	"new-router/i18n"
-	"new-router/logger"
 	"new-router/middleware"
 	appmodel "new-router/model"
-	"new-router/pkg/anonymizer"
 	"new-router/pkg/jsplugin"
 	perfmetrics "new-router/pkg/perf_metrics"
 	"new-router/pkg/wsmanager"
@@ -469,42 +467,6 @@ func (s *responsesWSSession) runCall(c *gin.Context, state *responsesWSCallState
 	}
 
 	accumulator := service.NewResponsesUsageAccumulator(info)
-	session := anonymizer.FromContext(c)
-	clientOutput := &responsesWSOutputRestorer{
-		info: info, session: session, events: session.NewResponsesStreamRestorer(),
-	}
-	restoreIncoming := func(incoming responsesWSMessage, event *dto.ResponsesStreamResponse) responsesWSMessage {
-		if err := anonymizer.ObserveResponse(c, incoming.body); err != nil {
-			info.StreamStatus.RecordError("failed to preserve anonymization state")
-			info.StreamStatus.SetEndReason(relaycommon.StreamEndReasonHandlerStop, err)
-			s.shutdown(websocket.CloseInternalServerErr, "failed to preserve anonymization state")
-			body, _ := common.Marshal(map[string]any{"type": "error", "error": map[string]any{"type": "server_error", "message": "Failed to preserve anonymization state"}})
-			return responsesWSMessage{kind: websocket.TextMessage, body: body}
-		}
-		messages, err := clientOutput.restore(incoming, event)
-		if err != nil {
-			logger.LogError(c, "failed to restore Responses WebSocket output: "+err.Error())
-			return incoming
-		}
-		for _, message := range messages[:len(messages)-1] {
-			if err := s.writeClient(message.kind, message.body); err != nil {
-				s.shutdown(websocket.CloseInternalServerErr, "failed to write restored output")
-			}
-		}
-		return messages[len(messages)-1]
-	}
-	defer func() {
-		messages, err := clientOutput.flush("")
-		if err != nil {
-			logger.LogError(c, "failed to flush Responses WebSocket output: "+err.Error())
-			return
-		}
-		for _, message := range messages {
-			if err := s.writeClient(message.kind, message.body); err != nil {
-				s.shutdown(websocket.CloseInternalServerErr, "failed to write restored output")
-			}
-		}
-	}()
 	info.StreamStatus = relaycommon.NewStreamStatus()
 	info.StreamStatus.RequireTerminal()
 	common.SetContextKey(c, appconstant.ContextKeyResponseStreamStatus, info.StreamStatus)
@@ -584,7 +546,7 @@ func (s *responsesWSSession) runCall(c *gin.Context, state *responsesWSCallState
 						accumulator.Observe(&event.ResponsesStreamResponse, incoming.body)
 						info.StreamStatus.SetEndReason(relaycommon.StreamEndReasonDone, nil)
 						s.lastResponseID = responseID
-						incoming = restoreIncoming(incoming, &event.ResponsesStreamResponse)
+						incoming.body = relaycommon.ApplyResponseModelNameBytes(incoming.body, info)
 						state.terminal = terminalOf(incoming)
 						if ambiguous {
 							state.closeCode = websocket.CloseInternalServerErr
@@ -614,7 +576,7 @@ func (s *responsesWSSession) runCall(c *gin.Context, state *responsesWSCallState
 					}
 				}
 				accumulator.Observe(&event.ResponsesStreamResponse, incoming.body)
-				incoming = restoreIncoming(incoming, &event.ResponsesStreamResponse)
+				incoming.body = relaycommon.ApplyResponseModelNameBytes(incoming.body, info)
 			}
 			switch event.Type {
 			case "response.completed", "response.done", "response.incomplete", "response.failed", "response.cancelled", "response.canceled":
@@ -687,45 +649,6 @@ func (s *responsesWSSession) runCall(c *gin.Context, state *responsesWSCallState
 			return nil
 		}
 	}
-}
-
-// responsesWSOutputRestorer keeps upstream accounting intact while applying the
-// same client-facing model and text transformations used by Responses SSE.
-type responsesWSOutputRestorer struct {
-	info    *relaycommon.RelayInfo
-	session *anonymizer.Session
-	events  *anonymizer.ResponsesStreamRestorer
-}
-
-func (r *responsesWSOutputRestorer) restore(message responsesWSMessage, event *dto.ResponsesStreamResponse) ([]responsesWSMessage, error) {
-	if r.events == nil {
-		r.events = r.session.NewResponsesStreamRestorer()
-	}
-	payloads, err := r.events.Restore(message.body)
-	if err != nil {
-		return nil, err
-	}
-	messages := make([]responsesWSMessage, 0, len(payloads))
-	for _, payload := range payloads {
-		messages = append(messages, responsesWSMessage{
-			kind: message.kind, body: relaycommon.ApplyResponseModelNameBytes(payload, r.info),
-		})
-	}
-	return messages, nil
-}
-
-func (r *responsesWSOutputRestorer) flush(_ string) ([]responsesWSMessage, error) {
-	payloads, err := r.events.Flush()
-	if err != nil {
-		return nil, err
-	}
-	messages := make([]responsesWSMessage, 0, len(payloads))
-	for _, payload := range payloads {
-		messages = append(messages, responsesWSMessage{
-			kind: websocket.TextMessage, body: relaycommon.ApplyResponseModelNameBytes(payload, r.info),
-		})
-	}
-	return messages, nil
 }
 
 // A single generation is active, but a cancel can fail independently. Correlate

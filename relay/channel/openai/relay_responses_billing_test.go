@@ -19,7 +19,6 @@ import (
 	"github.com/stretchr/testify/require"
 	"new-router/common"
 	"new-router/constant"
-	"new-router/pkg/anonymizer"
 	relaycommon "new-router/relay/common"
 	relayconstant "new-router/relay/constant"
 	"new-router/relaykit/dto"
@@ -71,19 +70,15 @@ type responsesLifecycleWriter struct {
 	needle            string
 }
 
-func TestOaiResponsesCompletionPreservesRestorationAndUsage(t *testing.T) {
+func TestOaiResponsesCompletionPreservesClientModelAndUsage(t *testing.T) {
 	previousTimeout := constant.StreamingTimeout
 	constant.StreamingTimeout = 5
 	t.Cleanup(func() { constant.StreamingTimeout = previousTimeout })
 	for _, cancelOnCompletion := range []bool{false, true} {
 		t.Run(fmt.Sprintf("cancel=%t", cancelOnCompletion), func(t *testing.T) {
-			vault := anonymizer.NewVault()
-			mapping := vault.GetOrCreate("completion", "alice@company.example", "EMAIL")
-			middle := len(mapping.Surrogate) / 2
-			tail := mapping.Surrogate[:middle]
-			first := fmt.Sprintf(`{"type":"response.output_text.delta","item_id":"msg_1","delta":%q}`, mapping.Surrogate[:middle])
-			second := fmt.Sprintf(`{"type":"response.output_text.delta","item_id":"msg_1","delta":%q}`, mapping.Surrogate[middle:]+" "+tail)
-			terminal := fmt.Sprintf(`{"type":"response.completed","response":{"id":"resp_1","model":"served-model","status":"completed","usage":{"input_tokens":7,"output_tokens":5,"total_tokens":12},"output":[{"type":"message","content":[{"type":"output_text","text":%q}]}]}}`, mapping.Surrogate+" "+tail)
+			first := `{"type":"response.output_text.delta","item_id":"msg_1","delta":"hello "}`
+			second := `{"type":"response.output_text.delta","item_id":"msg_1","delta":"world"}`
+			terminal := `{"type":"response.completed","response":{"id":"resp_1","model":"served-model","status":"completed","usage":{"input_tokens":7,"output_tokens":5,"total_tokens":12},"output":[{"type":"message","content":[{"type":"output_text","text":"hello world"}]}]}}`
 			body := &responsesLifecycleBody{
 				data:    strings.NewReader("data: " + first + "\n\ndata: " + second + "\n\ndata: " + terminal + "\n\n"),
 				waiting: make(chan struct{}), closed: make(chan struct{}), closeErr: io.ErrClosedPipe,
@@ -97,7 +92,6 @@ func TestOaiResponsesCompletionPreservesRestorationAndUsage(t *testing.T) {
 			}
 			c, _ := gin.CreateTestContext(writer)
 			c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", nil).WithContext(ctx)
-			anonymizer.Attach(c, anonymizer.NewSession("completion", vault))
 			info := &relaycommon.RelayInfo{
 				OriginModelName: "client-model", IsStream: true, DisablePing: true, StartTime: time.Now(), RelayFormat: types.RelayFormatOpenAIResponses,
 				ChannelMeta: &relaycommon.ChannelMeta{UpstreamModelName: "served-model", ChannelSetting: dto.ChannelSettings{UnifyRequestResponseModelNameEnabled: true}},
@@ -119,7 +113,7 @@ func TestOaiResponsesCompletionPreservesRestorationAndUsage(t *testing.T) {
 				var event dto.ResponsesStreamResponse
 				require.NoError(t, common.UnmarshalJsonStr(strings.TrimPrefix(line, "data: "), &event))
 				if event.Type == "response.output_text.delta" {
-					assert.False(t, completed, "restored residuals must precede the terminal event")
+					assert.False(t, completed, "text deltas must precede the terminal event")
 					text.WriteString(event.Delta)
 				}
 				if event.Type == "response.completed" {
@@ -129,8 +123,7 @@ func TestOaiResponsesCompletionPreservesRestorationAndUsage(t *testing.T) {
 				}
 			}
 			assert.True(t, completed)
-			assert.Equal(t, mapping.Original+" "+tail, text.String())
-			assert.NotContains(t, writer.Body.String(), mapping.Surrogate)
+			assert.Equal(t, "hello world", text.String())
 		})
 	}
 }

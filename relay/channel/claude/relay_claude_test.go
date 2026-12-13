@@ -87,6 +87,7 @@ func TestClaudeStreamErrorRetriesOnlyBeforeTheClientGotEvents(t *testing.T) {
 		{name: "error before any event may retry", format: types.RelayFormatClaude, events: []string{overloaded}, wantErr: true, wantRetry: true},
 		{name: "error after message_start ends the stream unbilled", format: types.RelayFormatClaude, events: []string{start, overloaded}, wantErr: true},
 		{name: "error after output reaches the client and bills it", format: types.RelayFormatClaude, events: []string{start, thinking, overloaded}, wantInput: 1000, wantOutput: 2, wantBody: []string{"event: error\n", `"type":"overloaded_error"`}},
+		{name: "malformed event after text preserves delivered output", format: types.RelayFormatClaude, events: []string{start, `{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"hello"}}`, "not-json"}, wantInput: 1000, wantOutput: 2, wantBody: []string{"event: error\n", `"text":"hello"`}},
 		{name: "converted chat stream gets the error and bills the output", format: types.RelayFormatOpenAI, events: []string{start, thinking, overloaded}, wantInput: 1000, wantOutput: 2, wantBody: []string{`"error":`, `"overloaded_error"`, "data: [DONE]"}},
 		{name: "converted responses stream bills the output before response.failed", format: types.RelayFormatOpenAIResponses, events: []string{start, thinking, overloaded}, wantInput: 1000, wantOutput: 2, wantBody: []string{"event: response.failed\n"}},
 		{name: "converted responses stream failing before output is free", format: types.RelayFormatOpenAIResponses, events: []string{start, overloaded}, wantBody: []string{"event: response.failed\n"}},
@@ -121,6 +122,10 @@ func TestClaudeStreamErrorRetriesOnlyBeforeTheClientGotEvents(t *testing.T) {
 				assert.Contains(t, recorder.Body.String(), want)
 			}
 			assert.Equal(t, 1, strings.Count(recorder.Body.String(), tc.wantBody[0]), "the failure is sent once")
+			if tc.format == types.RelayFormatClaude {
+				assert.NotContains(t, recorder.Body.String(), "[DONE]")
+				assert.Less(t, strings.LastIndex(recorder.Body.String(), "event: content_block_delta\n"), strings.Index(recorder.Body.String(), "event: error\n"))
+			}
 			assert.True(t, info.StreamStatus.ResponseFailed())
 			assert.Equal(t, tc.wantInput, usage.PromptTokens)
 			assert.Equal(t, tc.wantOutput, usage.CompletionTokens)

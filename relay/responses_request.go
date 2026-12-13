@@ -58,21 +58,6 @@ func PrepareResponsesRequest(c *gin.Context, info *relaycommon.RelayInfo, req *d
 		if apiErr := requestplugin.PassThrough(c, info, storage); apiErr != nil {
 			return nil, nil, nil, apiErr
 		}
-		if anonymizerSession(c, info) != nil {
-			jsonData, err := storage.Bytes()
-			if err != nil {
-				return nil, nil, nil, types.NewError(err, types.ErrorCodeReadRequestBodyFailed, types.ErrOptionWithSkipRetry())
-			}
-			jsonData, err = anonymizeRelayRequestJSON(c, info, types.RelayFormatOpenAIResponses, jsonData)
-			if err != nil {
-				return nil, nil, nil, types.NewError(err, types.ErrorCodeConvertRequestFailed, types.ErrOptionWithSkipRetry())
-			}
-			body, closer, err := relaycommon.NewOutboundJSONBody(jsonData)
-			if err != nil {
-				return nil, nil, nil, types.NewError(err, types.ErrorCodeConvertRequestFailed, types.ErrOptionWithSkipRetry())
-			}
-			return adaptor, body, closer, nil
-		}
 		body := common.NewReplayableBodyReader(storage)
 		return adaptor, body, io.NopCloser(body), nil
 	}
@@ -109,11 +94,6 @@ func PrepareResponsesRequest(c *gin.Context, info *relaycommon.RelayInfo, req *d
 	// egress reads the body as it is sent, after the channel finalized it.
 	if apiErr = requestplugin.Egress(c, info, jsonData); apiErr != nil {
 		return nil, nil, nil, apiErr
-	}
-
-	jsonData, err = anonymizeRelayRequestJSON(c, info, types.RelayFormatOpenAIResponses, jsonData)
-	if err != nil {
-		return nil, nil, nil, types.NewError(err, types.ErrorCodeConvertRequestFailed, types.ErrOptionWithSkipRetry())
 	}
 
 	logger.LogDebug(c, "requestBody: %s", jsonData)

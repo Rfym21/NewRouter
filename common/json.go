@@ -29,17 +29,6 @@ func (hostJSONCodec) Unmarshal(data []byte, v any) error {
 	return json.Unmarshal(data, v)
 }
 
-// UnmarshalWithNumber decodes JSON into v while keeping numeric values as
-// json.Number, so re-marshaling does not corrupt integers larger than 2^53
-// (which a plain map[string]any decode would round-trip through float64).
-// json.Number is not a Go string, so string-transform passes over the decoded
-// value leave numbers untouched.
-func UnmarshalWithNumber(data []byte, v any) error {
-	dec := json.NewDecoder(bytes.NewReader(data))
-	dec.UseNumber()
-	return dec.Decode(v)
-}
-
 func (hostJSONCodec) UnmarshalNoCopy(data []byte, v any) error {
 	return json.UnmarshalNoCopy(data, v)
 }

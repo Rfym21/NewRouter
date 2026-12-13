@@ -1,12 +1,38 @@
 package openai
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"new-router/constant"
 	relaycommon "new-router/relay/common"
+	relayconstant "new-router/relay/constant"
+	"new-router/service"
 )
+
+func TestOaiStreamHandlerEstimatesMissingUsage(t *testing.T) {
+	previousTimeout := constant.StreamingTimeout
+	constant.StreamingTimeout = 10
+	t.Cleanup(func() { constant.StreamingTimeout = previousTimeout })
+	body := strings.Join([]string{
+		`data: {"id":"chat","object":"chat.completion.chunk","model":"gpt-4o","choices":[{"index":0,"delta":{"content":"hello world"}}]}`,
+		`data: {"id":"chat","object":"chat.completion.chunk","model":"gpt-4o","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}`,
+		`data: [DONE]`, "",
+	}, "\n\n")
+	ctx, recorder, resp, info := newResponsesChatTestContext(t, body, true)
+	info.RelayMode = relayconstant.RelayModeChatCompletions
+	info.UpstreamModelName = "gpt-4o"
+	info.SetEstimatePromptTokens(12)
+	usage, apiErr := OaiStreamHandler(ctx, info, resp)
+	require.Nil(t, apiErr)
+	require.NotNil(t, usage)
+	want := service.ResponseText2Usage(ctx, "hello world", info.UpstreamModelName, 12)
+	assert.Equal(t, want.CompletionTokens, usage.CompletionTokens)
+	assert.Equal(t, 12, usage.PromptTokens)
+	assert.Contains(t, recorder.Body.String(), `"content":"hello world"`)
+}
 
 func TestObserveStreamChoicesDedupesFunctionCallNames(t *testing.T) {
 	info := &relaycommon.RelayInfo{StreamStatus: relaycommon.NewStreamStatus()}

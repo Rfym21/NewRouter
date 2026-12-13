@@ -138,6 +138,7 @@ export function ingress() { return {action: "continue"}; }`, jsplugin.Options{})
 	for setting, message := range map[string]string{
 		`{"request_plugins":["rp_known"]}`:            "",
 		`{"request_plugins":["rp_unknown"]}`:          "Request plugin instance rp_unknown does not exist",
+		`{"request_plugins":["rp_anonymizer_chx"]}`:   "Request plugin instance rp_anonymizer_chx does not exist",
 		`{"request_plugins":["rp_known","rp_known"]}`: "Request plugin instance rp_known is bound more than once",
 	} {
 		channel = &model.Channel{Type: constant.ChannelTypeOpenAI, BaseURL: &baseURL, Setting: &setting}
@@ -147,6 +148,10 @@ export function ingress() { return {action: "continue"}; }`, jsplugin.Options{})
 		}
 		assert.ErrorContains(t, validateChannel(channel, false), message, setting)
 	}
+	legacy := `{"request_plugins":["rp_anonymizer_global","rp_known","rp_anonymizer_ch7"],"extra":1234567890123456789}`
+	channel = &model.Channel{Type: constant.ChannelTypeOpenAI, BaseURL: &baseURL, Setting: &legacy}
+	require.NoError(t, validateChannel(channel, false))
+	assert.Equal(t, `{"request_plugins":["rp_known"],"extra":1234567890123456789}`, *channel.Setting)
 
 	// The list channel editors bind from carries no instance config; only
 	// the root user, who sets the instances up, reads it.

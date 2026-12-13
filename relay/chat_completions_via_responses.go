@@ -98,10 +98,6 @@ func textRequestViaResponses(c *gin.Context, info *relaycommon.RelayInfo, adapto
 				return nil, newAPIErrorFromParamOverride(err)
 			}
 		}
-		chatJSON, err = anonymizeRelayRequestJSON(c, info, types.RelayFormatOpenAI, chatJSON)
-		if err != nil {
-			return nil, types.NewError(err, types.ErrorCodeConvertRequestFailed, types.ErrOptionWithSkipRetry())
-		}
 		outboundApplied = true
 
 		var overriddenChatReq dto.GeneralOpenAIRequest
@@ -162,11 +158,6 @@ func relayResponsesRequest(c *gin.Context, info *relaycommon.RelayInfo, adaptor 
 	}
 	if apiErr := requestplugin.Egress(c, info, jsonData); apiErr != nil {
 		return nil, apiErr
-	}
-
-	jsonData, err = anonymizeRelayRequestJSON(c, info, types.RelayFormatOpenAIResponses, jsonData)
-	if err != nil {
-		return nil, types.NewError(err, types.ErrorCodeConvertRequestFailed, types.ErrOptionWithSkipRetry())
 	}
 
 	body, closer, err := relaycommon.NewOutboundJSONBody(jsonData)

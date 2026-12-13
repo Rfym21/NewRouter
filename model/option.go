@@ -5,20 +5,18 @@ import (
 	"maps"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"gorm.io/gorm"
-	"gorm.io/gorm/clause"
 	"new-router/common"
 	"new-router/constant"
-	"new-router/pkg/anonymizer"
 	"new-router/pkg/jsplugin"
 	"new-router/setting"
 	"new-router/setting/config"
 	"new-router/setting/operation_setting"
 	"new-router/setting/performance_setting"
 	"new-router/setting/ratio_setting"
+	"new-router/setting/request_plugin_setting"
 	"new-router/setting/runtime_setting"
 	"new-router/setting/system_setting"
 )
@@ -28,73 +26,12 @@ type Option struct {
 	Value string `json:"value"`
 }
 
-const anonymizationModelDirOption = "runtime_setting.anonymization_local_ner_model_dir"
-const anonymizationPresidioURLOption = "runtime_setting.anonymization_presidio_url"
-
-var anonymizationAnalyzerOptionMutex sync.Mutex
-
-func isAnonymizationAnalyzerOption(key string) bool {
-	return key == anonymizationModelDirOption || key == anonymizationPresidioURLOption
-}
-
-func validateAnonymizationAnalyzerOptions(values map[string]string) error {
-	modelDir, endpoint := values[anonymizationModelDirOption], values[anonymizationPresidioURLOption]
-	if strings.TrimSpace(modelDir) != "" && strings.TrimSpace(endpoint) != "" {
-		return common.NewMessage("Configure either a local model directory or a Presidio URL")
+func isRetiredRequestOption(key string) bool {
+	switch key {
+	case "AnonymizationEnabled", "AnonymizationStrictContextEnabled", "AnonymizationStableSurrogates":
+		return true
 	}
-	if strings.TrimSpace(endpoint) != "" {
-		if _, err := anonymizer.NewPresidioDetector(endpoint, "en", nil); err != nil {
-			return common.NewMessage("Invalid Presidio analyzer URL")
-		}
-	}
-	return nil
-}
-
-// lockAnonymizationAnalyzerOptions validates against persisted values so saves
-// from separate instances cannot enable conflicting analyzers between syncs.
-func lockAnonymizationAnalyzerOptions(tx *gorm.DB, values map[string]string) error {
-	if len(values) == 0 {
-		return nil
-	}
-	common.OptionMapRWMutex.RLock()
-	rows := []Option{
-		{Key: anonymizationModelDirOption, Value: common.OptionMap[anonymizationModelDirOption]},
-		{Key: anonymizationPresidioURLOption, Value: common.OptionMap[anonymizationPresidioURLOption]},
-	}
-	common.OptionMapRWMutex.RUnlock()
-	// Seed and lock both rows in a fixed order, including SQLite's writer lock.
-	if err := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&rows).Error; err != nil {
-		return err
-	}
-	for i := range rows {
-		if err := lockForUpdate(tx).Where(&Option{Key: rows[i].Key}).First(&rows[i]).Error; err != nil {
-			return err
-		}
-		if _, supplied := values[rows[i].Key]; !supplied {
-			values[rows[i].Key] = rows[i].Value
-		}
-	}
-	return validateAnonymizationAnalyzerOptions(values)
-}
-
-// applyAnonymizationAnalyzerOptions publishes both fields together during saves
-// and database reloads to avoid exposing an intermediate detector selection.
-func applyAnonymizationAnalyzerOptions(values map[string]string) error {
-	if len(values) == 0 {
-		return nil
-	}
-	common.OptionMapRWMutex.Lock()
-	defer common.OptionMapRWMutex.Unlock()
-	fields := make(map[string]string, len(values))
-	for key, value := range values {
-		fields[strings.TrimPrefix(key, "runtime_setting.")] = value
-	}
-	if err := config.UpdateConfigFromMap(config.GlobalConfig.Get("runtime_setting"), fields); err != nil {
-		return err
-	}
-	maps.Copy(common.OptionMap, values)
-	runtime_setting.ApplyToRuntime()
-	return nil
+	return strings.HasPrefix(key, "anonymization_setting.") || strings.HasPrefix(key, "runtime_setting.anonymization_")
 }
 
 func AllOption() ([]*Option, error) {
@@ -252,10 +189,6 @@ func InitOptionMap() {
 	common.OptionMap["MjForwardUrlEnabled"] = strconv.FormatBool(setting.MjForwardUrlEnabled)
 	common.OptionMap["MjActionCheckSuccessEnabled"] = strconv.FormatBool(setting.MjActionCheckSuccessEnabled)
 	common.OptionMap["CheckSensitiveEnabled"] = strconv.FormatBool(setting.CheckSensitiveEnabled)
-	common.OptionMap["AnonymizationEnabled"] = strconv.FormatBool(setting.AnonymizationEnabled)
-	common.OptionMap["AnonymizationStrictContextEnabled"] = strconv.FormatBool(setting.AnonymizationStrictContextEnabled)
-	common.OptionMap["AnonymizationStableSurrogates"] = strconv.FormatBool(setting.AnonymizationStableSurrogates)
-	common.OptionMap[setting.AnonymizationRulesOptionKey] = "[]"
 	common.OptionMap["DemoSiteEnabled"] = strconv.FormatBool(operation_setting.DemoSiteEnabled)
 	common.OptionMap["SelfUseModeEnabled"] = strconv.FormatBool(operation_setting.SelfUseModeEnabled)
 	common.OptionMap["AdminAuditMode"] = operation_setting.AdminAuditMode
@@ -281,8 +214,6 @@ func InitOptionMap() {
 // LoadOptionsFromDatabase applies every stored option. A failed read keeps
 // the options in memory as they are.
 func LoadOptionsFromDatabase() error {
-	anonymizationAnalyzerOptionMutex.Lock()
-	defer anonymizationAnalyzerOptionMutex.Unlock()
 	rangeOptions, rangeErr := migrateLogRangeOptions(nil)
 	requestPolicyOptionMutex.Lock()
 	defer requestPolicyOptionMutex.Unlock()
@@ -315,12 +246,7 @@ func LoadOptionsFromDatabase() error {
 		}
 	}
 	passkeyOptions := make(map[string]string)
-	analyzerOptions := make(map[string]string)
 	for _, option := range options {
-		if isAnonymizationAnalyzerOption(option.Key) {
-			analyzerOptions[option.Key] = option.Value
-			continue
-		}
 		if option.Key == "SystemName" && option.Value == "New API" {
 			// Only migrate the former built-in default so custom site names remain untouched.
 			result := DB.Model(&Option{}).
@@ -344,9 +270,6 @@ func LoadOptionsFromDatabase() error {
 		}
 	}
 	applyPasskeyDomainOptions(passkeyOptions)
-	if err := applyAnonymizationAnalyzerOptions(analyzerOptions); err != nil {
-		common.SysError("failed to reload anonymization analyzer settings")
-	}
 	return nil
 }
 
@@ -369,6 +292,9 @@ func SyncOptions(frequency int) {
 }
 
 func validateOptionValue(key string, value string) error {
+	if isRetiredRequestOption(key) {
+		return common.NewMessage("Invalid parameters")
+	}
 	if key == operation_setting.AuditLogEnabledOptionKey && value != "true" && value != "false" {
 		return common.NewMessage("Invalid parameters")
 	}
@@ -427,7 +353,7 @@ func validateOptionValue(key string, value string) error {
 }
 
 func UpdateOption(key string, value string) error {
-	if isLogRangeOption(key) || isAnonymizationAnalyzerOption(key) {
+	if isLogRangeOption(key) {
 		return UpdateOptionsBulk(map[string]string{key: value})
 	}
 	if IsRequestPolicyOption(key) {
@@ -468,16 +394,6 @@ func UpdateOptionsBulk(values map[string]string) error {
 		return nil
 	}
 	values = maps.Clone(values)
-	analyzerOptions := make(map[string]string)
-	for key, value := range values {
-		if isAnonymizationAnalyzerOption(key) {
-			analyzerOptions[key] = value
-		}
-	}
-	if len(analyzerOptions) > 0 {
-		anonymizationAnalyzerOptionMutex.Lock()
-		defer anonymizationAnalyzerOptionMutex.Unlock()
-	}
 	_, canonicalRange := values[operation_setting.LogMaxRangeDaysOptionKey]
 	_, legacyRange := values[legacyLogExportMaxDaysOptionKey]
 	if canonicalRange || legacyRange {
@@ -491,7 +407,7 @@ func UpdateOptionsBulk(values map[string]string) error {
 	}
 	for key := range values {
 		if IsPasskeyDomainOption(key) {
-			_, err := updatePasskeyDomainOptions(values, false, "")
+			_, err := UpdatePasskeyDomainOptions(values, false, "")
 			return err
 		}
 	}
@@ -521,10 +437,6 @@ func UpdateOptionsBulk(values map[string]string) error {
 	}
 
 	err := DB.Transaction(func(tx *gorm.DB) error {
-		if err := lockAnonymizationAnalyzerOptions(tx, analyzerOptions); err != nil {
-			return err
-		}
-		maps.Copy(values, analyzerOptions)
 		for k, v := range values {
 			option := Option{Key: k}
 			if err := tx.FirstOrCreate(&option, Option{Key: k}).Error; err != nil {
@@ -542,15 +454,9 @@ func UpdateOptionsBulk(values map[string]string) error {
 	}
 	BumpSyncTopic(SyncTopicOptions)
 	for k, v := range values {
-		if isAnonymizationAnalyzerOption(k) {
-			continue
-		}
 		if err := updateOptionMap(k, v); err != nil {
 			return err
 		}
-	}
-	if err := applyAnonymizationAnalyzerOptions(analyzerOptions); err != nil {
-		return err
 	}
 	if policySnapshot != nil {
 		requestPolicySnapshot.Store(policySnapshot)
@@ -564,7 +470,7 @@ func updateOptionMap(key string, value string) (err error) {
 			return err
 		}
 	}
-	if key == retiredThemeOptionKey || key == legacyAccessTokenRetireAtKey {
+	if key == retiredThemeOptionKey || key == legacyAccessTokenRetireAtKey || isRetiredRequestOption(key) {
 		common.OptionMapRWMutex.Lock()
 		delete(common.OptionMap, key)
 		common.OptionMapRWMutex.Unlock()
@@ -584,6 +490,9 @@ func updateOptionMap(key string, value string) (err error) {
 
 	// 检查是否是模型配置 - 使用更规范的方式处理
 	if handleConfigUpdate(key, value) {
+		if key == request_plugin_setting.InstancesOption && strings.Contains(value, request_plugin_setting.RetiredPolicyOwner) {
+			common.OptionMap[key] = common.GetJsonString(request_plugin_setting.GetInstances())
+		}
 		return nil // 已由配置系统处理
 	}
 
@@ -658,12 +567,6 @@ func updateOptionMap(key string, value string) (err error) {
 			setting.MjActionCheckSuccessEnabled = boolValue
 		case "CheckSensitiveEnabled":
 			setting.CheckSensitiveEnabled = boolValue
-		case "AnonymizationEnabled":
-			setting.AnonymizationEnabled = boolValue
-		case "AnonymizationStrictContextEnabled":
-			setting.AnonymizationStrictContextEnabled = boolValue
-		case "AnonymizationStableSurrogates":
-			setting.AnonymizationStableSurrogates = boolValue
 		case "SensitiveErrorReturnWordsEnabled":
 			common.SensitiveErrorReturnWordsEnabled = boolValue
 		case "DemoSiteEnabled":

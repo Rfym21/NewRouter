@@ -217,7 +217,6 @@ import {
   nextTaskPluginBaseUrl,
 } from '../../lib/task-plugin-base-url'
 import type { Channel, FieldPassThroughRule } from '../../types'
-import { ChannelAnonymizationSettings } from '../channel-anonymization-settings'
 import { ChannelPluginExtensions } from '../channel-plugin-extensions'
 import { ChannelQuickOptions } from '../channel-quick-options'
 import { ChannelSensitiveFilterSettings } from '../channel-sensitive-filter-settings'
@@ -364,7 +363,6 @@ const SENSITIVE_FORM_FIELDS = [
   'system_prompt_override',
   'empty_response_no_billing_mode',
   'sensitive_check_mode',
-  'anonymization_mode',
   'sensitive_mode',
   'sensitive_added_words',
   'sensitive_removed_words',
@@ -3262,9 +3260,6 @@ export function ChannelMutateDrawer({
               sensitiveRemovedWords={formValues.sensitive_removed_words}
               sensitiveOverrideWords={formValues.sensitive_override_words}
             />
-            <div className='mt-5 border-t pt-5'>
-              <ChannelAnonymizationSettings control={form.control} />
-            </div>
           </fieldset>
         )}
       </div>

@@ -124,8 +124,6 @@ export interface ChannelSettings {
   system_prompt_override?: boolean
   empty_response_no_billing_enabled?: boolean
   sensitive_check_enabled?: boolean
-  /** Tri-state channel override for request/response anonymization: undefined inherits the global switch. */
-  anonymization_enabled?: boolean
   sensitive_mode?: 'modify' | 'override'
   sensitive_added_words?: string[]
   sensitive_removed_words?: string[]

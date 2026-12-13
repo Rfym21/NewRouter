@@ -9,7 +9,6 @@ import (
 	"new-router/common"
 	"new-router/constant"
 	"new-router/logger"
-	"new-router/pkg/anonymizer"
 	"new-router/relay/channel/openrouter"
 	relaycommon "new-router/relay/common"
 	"new-router/relay/helper"
@@ -125,8 +124,6 @@ func OaiStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.Re
 	seenStreamToolCalls := make(map[string]struct{})
 	var streamFunctionCallNames []string
 
-	restorer := anonymizer.FromContext(c).NewStreamRestorer()
-
 	helper.StreamScannerHandler(c, resp, info, func(data string, sr *helper.StreamResult) {
 		if lastStreamData != "" {
 			if err := HandleStreamFormat(c, info, lastStreamData, info.ChannelSetting.ForceFormat, info.ChannelSetting.ThinkingToContent); err != nil {
@@ -135,26 +132,16 @@ func OaiStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.Re
 			}
 		}
 		if len(data) > 0 {
-			// Account for the upstream text before restoring client-facing
-			// values or buffering any surrogate/argument tail.
-			observeStreamChoices(info, data, seenStreamToolCalls, &streamFunctionCallNames)
-			if err := processTokenData(info, data, &responseTextBuilder, &toolCount); err != nil {
-				logger.LogError(c, common.LogText("error processing stream token data: %s", err.Error()))
-				sr.Error(err)
-			}
-			deanonData, err := deanonymizeStreamChunk(c, data, restorer)
-			if err != nil {
-				logger.LogError(c, "error deanonymizing stream chunk: "+err.Error())
-				sr.Error(err)
-				return
-			}
-			data = deanonData
-			// 对音频模型，保存倒数第二个stream data
 			if lastStreamData != "" {
 				secondLastStreamData = lastStreamData
 			}
 
 			lastStreamData = data
+			observeStreamChoices(info, data, seenStreamToolCalls, &streamFunctionCallNames)
+			if err := processTokenData(info, data, &responseTextBuilder, &toolCount); err != nil {
+				logger.LogError(c, common.LogText("error processing stream token data: %s", err.Error()))
+				sr.Error(err)
+			}
 		}
 	}, helper.WithFirstResponsePredicate(hasOpenAIStreamOutput))
 
@@ -190,10 +177,6 @@ func OaiStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.Re
 		}
 	}
 
-	// Emit any surrogate tail held back by the cross-chunk carry buffer before the
-	// final/usage chunks, so restored content precedes finish_reason.
-	flushOpenAIStreamResidual(c, info, restorer, responseId, createAt, model, systemFingerprint)
-
 	if info.RelayFormat == types.RelayFormatOpenAI {
 		if shouldSendLastResp {
 			_ = sendStreamData(c, info, lastStreamData, info.ChannelSetting.ForceFormat, info.ChannelSetting.ThinkingToContent)
@@ -214,34 +197,6 @@ func OaiStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.Re
 	HandleFinalResponse(c, info, lastStreamData, responseId, createAt, model, systemFingerprint, usage, containStreamUsage)
 
 	return usage, nil
-}
-
-// flushOpenAIStreamResidual drains abnormal-EOF tails before final/usage
-// frames. Accounting already consumed the raw upstream text, so restored tails
-// are never counted a second time.
-func flushOpenAIStreamResidual(c *gin.Context, info *relaycommon.RelayInfo, restorer *anonymizer.StreamRestorer,
-	responseId string, createAt int64, model string, systemFingerprint string) {
-	for _, choice := range chatStreamResidualChoices(restorer) {
-		object := "chat.completion.chunk"
-		if choice.Text != nil {
-			object = "text_completion"
-		}
-		response := dto.ChatCompletionsStreamResponse{
-			Id: responseId, Object: object, Created: createAt, Model: model,
-			Choices: []dto.ChatCompletionsStreamResponseChoice{choice},
-		}
-		if systemFingerprint != "" {
-			response.SetSystemFingerprint(systemFingerprint)
-		}
-		payload, err := common.Marshal(response)
-		if err != nil {
-			continue
-		}
-		if choice.Text != nil {
-			payload, _ = ojson.DeleteBytes(payload, "choices.0.delta")
-		}
-		_ = HandleStreamFormat(c, info, string(payload), false, false)
-	}
 }
 
 // observeStreamChoices collects billable function call names and records the
@@ -420,11 +375,6 @@ func OpenaiHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.Respo
 			return nil, types.NewError(err, types.ErrorCodeBadResponseBody)
 		}
 		responseBody = geminiRespStr
-	}
-
-	responseBody, err = deanonymizeResponseBytes(c, responseBody)
-	if err != nil {
-		return nil, types.NewError(err, types.ErrorCodeBadResponseBody)
 	}
 
 	responseBody = relaycommon.ApplyResponseModelNameBytes(responseBody, info)

@@ -16,7 +16,6 @@ import (
 	appdto "new-router/dto"
 	"new-router/i18n"
 	"new-router/model"
-	"new-router/pkg/anonymizer"
 	relaychannel "new-router/relay/channel"
 	relaycommon "new-router/relay/common"
 	relayconstant "new-router/relay/constant"
@@ -779,9 +778,6 @@ func TestResponsesWSErrorAttribution(t *testing.T) {
 // TestResponsesWSOutputPreservesCustomizationAndAccounting guards the custom
 // response transformations on the new WebSocket transport.
 func TestResponsesWSOutputPreservesCustomizationAndAccounting(t *testing.T) {
-	vault := anonymizer.NewVault()
-	mapping := vault.GetOrCreate("websocket", "alice@company.example", "EMAIL")
-	session := anonymizer.NewSession("websocket", vault)
 	info := &relaycommon.RelayInfo{
 		OriginModelName: "client-model",
 		ChannelMeta: &relaycommon.ChannelMeta{
@@ -797,70 +793,32 @@ func TestResponsesWSOutputPreservesCustomizationAndAccounting(t *testing.T) {
 			return map[string]int{dto.BuildInToolWebSearch: int(count.Int())}
 		},
 	}
-	restorer := &responsesWSOutputRestorer{info: info, session: session, events: session.NewResponsesStreamRestorer()}
 	accumulator := service.NewResponsesUsageAccumulator(info)
-	middle := len(mapping.Surrogate) / 2
 	payloads := []string{
 		`{"type":"response.created","stream_id":"stream-1","response":{"id":"resp-1","model":"upstream-reported"}}`,
-		fmt.Sprintf(`{"type":"response.output_text.delta","stream_id":"stream-1","item_id":"item-1","output_index":0,"content_index":0,"delta":%q}`, mapping.Surrogate[:middle]),
-		fmt.Sprintf(`{"type":"response.output_text.delta","stream_id":"stream-1","item_id":"item-1","output_index":0,"content_index":0,"delta":%q}`, mapping.Surrogate[middle:]),
-		fmt.Sprintf(`{"type":"response.completed","stream_id":"stream-1","response":{"id":"resp-1","model":"upstream-reported","status":"completed","output":[{"type":"message","content":[{"type":"output_text","text":%q}]}],"usage":{"input_tokens":7,"output_tokens":11,"total_tokens":18,"web_search_requests":2}}}`, mapping.Surrogate),
+		`{"type":"response.output_text.delta","stream_id":"stream-1","item_id":"item-1","output_index":0,"content_index":0,"delta":"hello "}`,
+		`{"type":"response.output_text.delta","stream_id":"stream-1","item_id":"item-1","output_index":0,"content_index":0,"delta":"world"}`,
+		`{"type":"response.completed","stream_id":"stream-1","response":{"id":"resp-1","model":"upstream-reported","status":"completed","output":[{"type":"message","content":[{"type":"output_text","text":"hello world"}]}],"usage":{"input_tokens":7,"output_tokens":11,"total_tokens":18,"web_search_requests":2}}}`,
 	}
 	var content strings.Builder
 	for _, payload := range payloads {
 		var event dto.ResponsesStreamResponse
 		require.NoError(t, common.UnmarshalJsonStr(payload, &event))
 		accumulator.Observe(&event, []byte(payload))
-		messages, err := restorer.restore(responsesWSMessage{kind: websocket.TextMessage, body: []byte(payload)}, &event)
-		require.NoError(t, err)
-		for _, message := range messages {
-			assert.Equal(t, "stream-1", gjson.GetBytes(message.body, "stream_id").String())
-			if gjson.GetBytes(message.body, "response.model").Exists() {
-				assert.Equal(t, "client-model", gjson.GetBytes(message.body, "response.model").String())
-			}
-			if gjson.GetBytes(message.body, "type").String() == "response.output_text.delta" {
-				content.WriteString(gjson.GetBytes(message.body, "delta").String())
-			}
-			assert.NotContains(t, string(message.body), mapping.Surrogate)
+		body := relaycommon.ApplyResponseModelNameBytes([]byte(payload), info)
+		assert.Equal(t, "stream-1", gjson.GetBytes(body, "stream_id").String())
+		if event.Response != nil {
+			assert.Equal(t, "client-model", gjson.GetBytes(body, "response.model").String())
+		}
+		if event.Type == "response.output_text.delta" {
+			content.WriteString(gjson.GetBytes(body, "delta").String())
 		}
 	}
-	assert.Equal(t, mapping.Original, content.String())
-	assert.Empty(t, restorer.events.PendingKeys())
+	assert.Equal(t, "hello world", content.String())
 	assert.Equal(t, "upstream-reported", info.ResponseModel.ReturnedModel)
 	usage := accumulator.Finish()
 	assert.Equal(t, 7, usage.PromptTokens)
 	assert.Equal(t, 11, usage.CompletionTokens)
 	require.Contains(t, info.ResponsesUsageInfo.BuiltInTools, dto.BuildInToolWebSearch)
 	assert.Equal(t, 2, info.ResponsesUsageInfo.BuiltInTools[dto.BuildInToolWebSearch].CallCount)
-}
-
-// TestResponsesWSOutputFlushesIncompleteTail verifies that an interrupted or
-// completed part cannot silently discard text held by cross-frame restoration.
-func TestResponsesWSOutputFlushesIncompleteTail(t *testing.T) {
-	for _, terminal := range []string{"response.output_text.done", "response.completed"} {
-		t.Run(terminal, func(t *testing.T) {
-			vault := anonymizer.NewVault()
-			mapping := vault.GetOrCreate("websocket", "alice@company.example", "EMAIL")
-			session := anonymizer.NewSession("websocket", vault)
-			restorer := &responsesWSOutputRestorer{session: session, events: session.NewResponsesStreamRestorer()}
-			fragment := mapping.Surrogate[:len(mapping.Surrogate)/2]
-			payload := fmt.Sprintf(`{"type":"response.output_text.delta","stream_id":"stream-1","item_id":"item-1","sequence_number":4,"delta":%q}`, fragment)
-			var event dto.ResponsesStreamResponse
-			require.NoError(t, common.UnmarshalJsonStr(payload, &event))
-			messages, err := restorer.restore(responsesWSMessage{kind: websocket.TextMessage, body: []byte(payload)}, &event)
-			require.NoError(t, err)
-			require.Len(t, messages, 1)
-			assert.Empty(t, gjson.GetBytes(messages[0].body, "delta").String())
-			payload = fmt.Sprintf(`{"type":%q,"stream_id":"stream-1","item_id":"item-1"}`, terminal)
-			event = dto.ResponsesStreamResponse{}
-			require.NoError(t, common.UnmarshalJsonStr(payload, &event))
-			messages, err = restorer.restore(responsesWSMessage{kind: websocket.TextMessage, body: []byte(payload)}, &event)
-			require.NoError(t, err)
-			require.Len(t, messages, 2)
-			assert.Equal(t, fragment, gjson.GetBytes(messages[0].body, "delta").String())
-			assert.Equal(t, "stream-1", gjson.GetBytes(messages[0].body, "stream_id").String())
-			assert.False(t, gjson.GetBytes(messages[0].body, "sequence_number").Exists())
-			assert.Equal(t, terminal, gjson.GetBytes(messages[1].body, "type").String())
-		})
-	}
 }

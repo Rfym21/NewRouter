@@ -3301,7 +3301,6 @@ test('preserves custom Claude controls and explicit passthrough rules across the
     unify_request_response_model_name_enabled: true,
     empty_response_no_billing_enabled: true,
     sensitive_check_enabled: false,
-    anonymization_enabled: true,
   })
   const settings = {
     force_cache_enabled: true,

@@ -16,7 +16,6 @@ import (
 	"new-router/common"
 	"new-router/constant"
 	"new-router/i18n"
-	"new-router/pkg/anonymizer"
 	"new-router/pkg/billingexpr"
 	relaycommon "new-router/relay/common"
 	relayconstant "new-router/relay/constant"
@@ -433,9 +432,7 @@ func TestPrepareRequestBillingPreservesChannelSensitivePolicy(t *testing.T) {
 	}
 }
 
-// TestPrepareResponsesRequestPreservesAnonymization covers both outbound body
-// paths now shared by HTTP and WebSocket Responses requests.
-func TestPrepareResponsesRequestPreservesAnonymization(t *testing.T) {
+func TestPrepareResponsesRequestPreservesInput(t *testing.T) {
 	for _, passthrough := range []bool{false, true} {
 		t.Run(map[bool]string{false: "converted", true: "passthrough"}[passthrough], func(t *testing.T) {
 			payload := `{"model":"gpt-4o","input":"Contact alice@company.example"}`
@@ -445,7 +442,6 @@ func TestPrepareResponsesRequestPreservesAnonymization(t *testing.T) {
 			common.SetContextKey(c, constant.ContextKeyChannelType, constant.ChannelTypeOpenAI)
 			common.SetContextKey(c, constant.ContextKeyChannelSetting, dto.ChannelSettings{
 				PassThroughBodyEnabled: passthrough,
-				AnonymizationEnabled:   common.GetPointer(true),
 			})
 			var request dto.OpenAIResponsesRequest
 			require.NoError(t, common.UnmarshalJsonStr(payload, &request))
@@ -460,12 +456,7 @@ func TestPrepareResponsesRequestPreservesAnonymization(t *testing.T) {
 			t.Cleanup(func() { require.NoError(t, closer.Close()) })
 			outbound, err := io.ReadAll(body)
 			require.NoError(t, err)
-			assert.NotContains(t, string(outbound), "alice@company.example")
-			session := anonymizer.FromContext(c)
-			require.NotNil(t, session)
-			restored, err := anonymizer.DeanonymizeTextFields(outbound, session)
-			require.NoError(t, err)
-			assert.Contains(t, string(restored), "alice@company.example")
+			assert.Contains(t, string(outbound), "alice@company.example")
 		})
 	}
 }

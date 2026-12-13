@@ -35,7 +35,7 @@ func UpdateRequestPolicy(c *gin.Context) {
 // managed request-plugin policy.
 func requestPolicyNeedsManagedRebuild(options map[string]string) bool {
 	for key := range options {
-		if isSensitivePolicyOption(key) || isAnonymizationPolicyOption(key) {
+		if isSensitivePolicyOption(key) {
 			return true
 		}
 	}

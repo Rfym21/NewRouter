@@ -10,7 +10,6 @@ import (
 
 	"new-router/common"
 	"new-router/logger"
-	"new-router/pkg/anonymizer"
 	relaycommon "new-router/relay/common"
 	"new-router/relay/helper"
 	"new-router/relaykit/dto"
@@ -43,9 +42,6 @@ func OaiResponsesToChatHandler(c *gin.Context, info *relaycommon.RelayInfo, resp
 	}
 
 	info.ObserveResponseModel(responsesResp.Model)
-	if err := anonymizer.ObserveResponse(c, body); err != nil {
-		return nil, types.NewError(err, types.ErrorCodeBadResponseBody, types.ErrOptionWithSkipRetry())
-	}
 	responseValue, usage, err := convertResponsesResponseForClient(c, info, &responsesResp)
 	if err != nil {
 		return nil, types.NewOpenAIError(err, types.ErrorCodeBadResponseBody, http.StatusInternalServerError)
@@ -53,11 +49,6 @@ func OaiResponsesToChatHandler(c *gin.Context, info *relaycommon.RelayInfo, resp
 	responseBody, err := common.Marshal(responseValue)
 	if err != nil {
 		return nil, types.NewOpenAIError(err, types.ErrorCodeJsonMarshalFailed, http.StatusInternalServerError)
-	}
-
-	responseBody, err = deanonymizeResponseBytes(c, responseBody)
-	if err != nil {
-		return nil, types.NewError(err, types.ErrorCodeBadResponseBody)
 	}
 
 	responseBody = relaycommon.ApplyResponseModelNameBytes(responseBody, info)
@@ -98,9 +89,6 @@ func OaiResponsesToChatBufferedStreamHandler(c *gin.Context, info *relaycommon.R
 			logger.LogError(c, common.LogText("failed to unmarshal buffered responses stream event: %s", err.Error()))
 			streamErr = types.NewOpenAIError(err, types.ErrorCodeBadResponseBody, http.StatusInternalServerError)
 			break
-		}
-		if err := anonymizer.ObserveResponse(c, []byte(data)); err != nil {
-			return nil, types.NewError(err, types.ErrorCodeBadResponseBody, types.ErrOptionWithSkipRetry())
 		}
 		if streamResp.Response != nil {
 			info.ObserveResponseModel(streamResp.Response.Model)
@@ -156,11 +144,6 @@ func OaiResponsesToChatBufferedStreamHandler(c *gin.Context, info *relaycommon.R
 		return nil, types.NewOpenAIError(err, types.ErrorCodeJsonMarshalFailed, http.StatusInternalServerError)
 	}
 
-	responseBody, err = deanonymizeResponseBytes(c, responseBody)
-	if err != nil {
-		return nil, types.NewError(err, types.ErrorCodeBadResponseBody)
-	}
-
 	responseBody = relaycommon.ApplyResponseModelNameBytes(responseBody, info)
 	service.IOCopyBytesGracefully(c, resp, responseBody)
 	return usage, nil
@@ -197,24 +180,10 @@ func OaiResponsesToChatStreamHandler(c *gin.Context, info *relaycommon.RelayInfo
 
 	responseId := helper.GetResponseID(c)
 	createAt := time.Now().Unix()
-	restorer := anonymizer.FromContext(c).NewStreamRestorer()
-	geminiRestorer := anonymizer.FromContext(c).NewGeminiStreamRestorer()
 	state, err := relayconvert.NewResponseStreamState(types.RelayFormatOpenAIResponses, info.RelayFormat, relayconvert.ResponseStreamOptions{
 		ID:      responseId,
 		Model:   info.UpstreamModelName,
 		Created: createAt,
-		Transform: func(_ relayconvert.ResponseStep, value any) (any, error) {
-			switch chunk := value.(type) {
-			case dto.ChatCompletionsStreamResponse:
-				deanonymizeChatStreamChunk(c, &chunk, restorer)
-				return chunk, nil
-			case *dto.ChatCompletionsStreamResponse:
-				deanonymizeChatStreamChunk(c, chunk, restorer)
-				return chunk, nil
-			default:
-				return value, nil
-			}
-		},
 	})
 	if err != nil {
 		return nil, types.NewOpenAIError(err, types.ErrorCodeBadResponse, http.StatusInternalServerError)
@@ -241,11 +210,6 @@ func OaiResponsesToChatStreamHandler(c *gin.Context, info *relaycommon.RelayInfo
 		return false
 	}
 
-	writeGeminiResponse := func(payload []byte) bool {
-		c.Render(-1, common.CustomEvent{Data: "data: " + relaycommon.ApplyResponseModelNameString(string(payload), info)})
-		_ = helper.FlushWriter(c)
-		return true
-	}
 	sendGeminiResponse := func(geminiResponse *dto.GeminiChatResponse) bool {
 		if geminiResponse == nil {
 			return true
@@ -255,16 +219,8 @@ func OaiResponsesToChatStreamHandler(c *gin.Context, info *relaycommon.RelayInfo
 			streamErr = types.NewOpenAIError(err, types.ErrorCodeJsonMarshalFailed, http.StatusInternalServerError)
 			return false
 		}
-		messages, err := geminiRestorer.Restore(payload)
-		if err != nil {
-			streamErr = types.NewError(err, types.ErrorCodeBadResponseBody)
-			return false
-		}
-		for _, message := range messages {
-			if !writeGeminiResponse(message) {
-				return false
-			}
-		}
+		c.Render(-1, common.CustomEvent{Data: "data: " + relaycommon.ApplyResponseModelNameString(string(payload), info)})
+		_ = helper.FlushWriter(c)
 		return true
 	}
 
@@ -272,16 +228,13 @@ func OaiResponsesToChatStreamHandler(c *gin.Context, info *relaycommon.RelayInfo
 		if claudeResponse == nil {
 			return true
 		}
-		for _, chunk := range restoreConvertedClaudeChunk(claudeResponse, restorer) {
-			data, err := common.Marshal(chunk)
-			if err != nil {
-				streamErr = types.NewOpenAIError(err, types.ErrorCodeJsonMarshalFailed, http.StatusInternalServerError)
-				return false
-			}
-			data, _ = deanonymizeResponseBytes(c, data)
-			if err := helper.ClaudeData(c, *chunk, relaycommon.ApplyResponseModelNameString(string(data), info)); err != nil {
-				return writeFailed(err)
-			}
+		data, err := common.Marshal(claudeResponse)
+		if err != nil {
+			streamErr = types.NewOpenAIError(err, types.ErrorCodeJsonMarshalFailed, http.StatusInternalServerError)
+			return false
+		}
+		if err := helper.ClaudeData(c, *claudeResponse, relaycommon.ApplyResponseModelNameString(string(data), info)); err != nil {
+			return writeFailed(err)
 		}
 		return true
 	}
@@ -326,11 +279,6 @@ func OaiResponsesToChatStreamHandler(c *gin.Context, info *relaycommon.RelayInfo
 			return
 		}
 
-		if err := anonymizer.ObserveResponse(c, []byte(data)); err != nil {
-			streamErr = types.NewError(err, types.ErrorCodeBadResponseBody, types.ErrOptionWithSkipRetry())
-			stopStream(sr, streamErr)
-			return
-		}
 		var streamResp dto.ResponsesStreamResponse
 		if err := common.UnmarshalJsonStr(data, &streamResp); err != nil {
 			logger.LogError(c, common.LogText("failed to unmarshal responses stream event: %s", err.Error()))
@@ -408,43 +356,6 @@ func OaiResponsesToChatStreamHandler(c *gin.Context, info *relaycommon.RelayInfo
 			c.JSON(streamErr.StatusCode, gin.H{"error": streamErr.ToOpenAIError(common.UpstreamAddresses(c)...)})
 		}
 		return usage, nil
-	}
-
-	// The raw Responses converter already owns accounting. Drain client
-	// output tails before finalize, including converted Claude JSON arguments.
-	if restorer != nil {
-		keys := append(restorer.PendingKeys(), restorer.PendingJSONKeys()...)
-		for _, key := range keys {
-			if strings.HasPrefix(key, "claude:") {
-				if chunk := flushConvertedClaudeResidual(restorer, key); chunk != nil {
-					if data, err := common.Marshal(chunk); err == nil {
-						helper.ClaudeChunkData(c, *chunk, string(data))
-					}
-				}
-			}
-		}
-		for _, choice := range chatStreamResidualChoices(restorer) {
-			chunk := dto.ChatCompletionsStreamResponse{
-				Id: responseId, Object: "chat.completion.chunk", Created: createAt,
-				Model: info.UpstreamModelName, Choices: []dto.ChatCompletionsStreamResponseChoice{choice},
-			}
-			if chunkData, err := common.Marshal(&chunk); err == nil {
-				if info.RelayFormat == types.RelayFormatOpenAI {
-					_ = helper.StringData(c, relaycommon.ApplyResponseModelNameString(string(chunkData), info))
-				} else {
-					_ = HandleStreamFormat(c, info, string(chunkData), false, false)
-				}
-			}
-		}
-	}
-	if messages, err := geminiRestorer.Flush(); err != nil {
-		return nil, types.NewError(err, types.ErrorCodeBadResponseBody)
-	} else {
-		for _, message := range messages {
-			if !writeGeminiResponse(message) {
-				return nil, streamErr
-			}
-		}
 	}
 
 	usage := state.Usage()

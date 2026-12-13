@@ -300,7 +300,6 @@ export const channelFormSchema = z
     system_prompt_override: z.boolean().optional(),
     empty_response_no_billing_mode: z.enum(['inherit', 'enabled', 'disabled']),
     sensitive_check_mode: z.enum(['inherit', 'enabled', 'disabled']),
-    anonymization_mode: z.enum(['inherit', 'enabled', 'disabled']),
     sensitive_mode: z.enum(['inherit', 'modify', 'override']),
     sensitive_added_words: z.string(),
     sensitive_removed_words: z.string(),
@@ -540,7 +539,6 @@ export const CHANNEL_FORM_DEFAULT_VALUES: ChannelFormValues = {
   system_prompt_override: false,
   empty_response_no_billing_mode: 'inherit',
   sensitive_check_mode: 'inherit',
-  anonymization_mode: 'inherit',
   sensitive_mode: 'inherit',
   sensitive_added_words: '',
   sensitive_removed_words: '',
@@ -616,7 +614,6 @@ export function transformChannelToFormDefaults(
       'inherit' as ChannelFormValues['empty_response_no_billing_mode'],
     sensitive_check_mode:
       'inherit' as ChannelFormValues['sensitive_check_mode'],
-    anonymization_mode: 'inherit' as ChannelFormValues['anonymization_mode'],
     sensitive_mode: 'inherit' as ChannelFormValues['sensitive_mode'],
     sensitive_added_words: '',
     sensitive_removed_words: '',
@@ -639,12 +636,6 @@ export function transformChannelToFormDefaults(
         sensitiveCheckMode = 'enabled'
       } else if (parsed.sensitive_check_enabled === false) {
         sensitiveCheckMode = 'disabled'
-      }
-      let anonymizationMode: ChannelFormValues['anonymization_mode'] = 'inherit'
-      if (parsed.anonymization_enabled === true) {
-        anonymizationMode = 'enabled'
-      } else if (parsed.anonymization_enabled === false) {
-        anonymizationMode = 'disabled'
       }
       const sensitiveMode: ChannelFormValues['sensitive_mode'] =
         parsed.sensitive_mode === 'modify' ||
@@ -679,7 +670,6 @@ export function transformChannelToFormDefaults(
           parsed.unify_request_response_model_name_enabled === true,
         empty_response_no_billing_mode: emptyResponseNoBillingMode,
         sensitive_check_mode: sensitiveCheckMode,
-        anonymization_mode: anonymizationMode,
         sensitive_mode: sensitiveMode,
         sensitive_added_words: parseSensitiveWordList(
           parsed.sensitive_added_words
@@ -918,12 +908,6 @@ export function buildSettingJSON(formData: ChannelFormValues): string {
     settingObj.sensitive_check_enabled = true
   } else if (formData.sensitive_check_mode === 'disabled') {
     settingObj.sensitive_check_enabled = false
-  }
-
-  if (formData.anonymization_mode === 'enabled') {
-    settingObj.anonymization_enabled = true
-  } else if (formData.anonymization_mode === 'disabled') {
-    settingObj.anonymization_enabled = false
   }
 
   if (formData.sensitive_mode === 'modify') {

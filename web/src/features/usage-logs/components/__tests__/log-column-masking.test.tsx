@@ -25,15 +25,13 @@ import { afterEach, expect, it } from 'vitest'
 import { DataTableView, useDataTable } from '@/components/data-table'
 
 import { usageLogSchema } from '../../data/schema'
-import { getAnonymizationCount } from '../../lib/anonymization'
 import { useLogColumnMasking } from '../../lib/column-masking'
-import { AnonymizationBadge } from '../anonymization-badge'
 import { useCommonLogsColumns } from '../columns/common-logs-columns'
 import { LogColumnOptions } from '../log-column-options'
 import { UsageLogsMobileList } from '../usage-logs-mobile-card'
 import { UsageLogsProvider } from '../usage-logs-provider'
 
-const rows = [{ value: 'private-display-value', count: 4 }]
+const rows = [{ value: 'private-display-value' }]
 const columns: ColumnDef<(typeof rows)[number]>[] = [
   {
     accessorKey: 'value',
@@ -44,11 +42,6 @@ const columns: ColumnDef<(typeof rows)[number]>[] = [
         {getValue<string>()}
       </a>
     ),
-  },
-  {
-    accessorKey: 'count',
-    header: 'Anonymization',
-    cell: ({ getValue }) => <AnonymizationBadge count={getValue<number>()} />,
   },
   {
     id: 'created_at',
@@ -98,7 +91,7 @@ it('retains column heading and removes contents, links and tooltip values while 
   expect(
     screen.getByRole('columnheader', { name: 'Private value' })
   ).toBeVisible()
-  expect(screen.getByText('Anonymized: 4')).toBeVisible()
+  expect(screen.getByText('private-time')).toBeVisible()
   expect(screen.queryByRole('link')).not.toBeInTheDocument()
   expect(container.innerHTML).not.toContain('private-display-value')
   expect(container.innerHTML).not.toContain('/private-link')
@@ -212,7 +205,7 @@ function MobileFixture() {
         prompt_tokens: 1271,
         completion_tokens: 843,
         use_time: 1.3,
-        other: JSON.stringify({ anonymization_count: 3 }),
+        other: '{}',
       }),
     ],
     enableRowSelection: false,
@@ -248,7 +241,7 @@ function renderMobile() {
   )
 }
 
-it('masks mobile summary values and identity metadata without hiding the anonymization count', () => {
+it('masks mobile summary values and identity metadata', () => {
   localStorage.setItem(
     'test-mobile-masking',
     JSON.stringify([
@@ -260,7 +253,6 @@ it('masks mobile summary values and identity metadata without hiding the anonymi
     ])
   )
   const { container } = renderMobile()
-  expect(screen.getByText('Anonymized: 3')).toBeVisible()
   for (const secret of [
     'private-model',
     'private-user',
@@ -291,11 +283,3 @@ it('closes a mobile inspection when that column becomes masked', async () => {
   )
   expect(container.innerHTML).not.toContain('private-channel')
 })
-
-it.each([undefined, 0, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY, '3'])(
-  'does not mark historical, unprocessed or invalid anonymization counts: %s',
-  (count) =>
-    expect(getAnonymizationCount({ anonymization_count: count } as never)).toBe(
-      0
-    )
-)

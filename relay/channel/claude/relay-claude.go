@@ -5,14 +5,11 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"sort"
-	"strconv"
 	"strings"
 
 	"new-router/common"
 	"new-router/constant"
 	"new-router/logger"
-	"new-router/pkg/anonymizer"
 	relaycommon "new-router/relay/common"
 	"new-router/relay/helper"
 	"new-router/relaykit/dto"
@@ -22,7 +19,6 @@ import (
 	"new-router/setting/model_setting"
 
 	"github.com/gin-gonic/gin"
-	"github.com/tidwall/sjson"
 )
 
 // applyClaudeUsageRewrites applies channel-level Claude usage rewrites to a parsed *dto.ClaudeUsage.
@@ -71,27 +67,6 @@ func ResponseClaude2OpenAI(claudeResponse *dto.ClaudeResponse) *dto.OpenAITextRe
 
 type ClaudeResponseInfo = relayconvert.ClaudeResponseInfo
 
-const claudeStreamRestorerContextKey = "new-router.claude.stream-restorer"
-
-type claudeStreamRestoreState struct {
-	restorer *anonymizer.StreamRestorer
-}
-
-func claudeStreamRestorer(c *gin.Context) *anonymizer.StreamRestorer {
-	if c == nil {
-		return nil
-	}
-	if value, exists := c.Get(claudeStreamRestorerContextKey); exists {
-		state, _ := value.(*claudeStreamRestoreState)
-		if state != nil {
-			return state.restorer
-		}
-	}
-	state := &claudeStreamRestoreState{restorer: anonymizer.FromContext(c).NewStreamRestorer()}
-	c.Set(claudeStreamRestorerContextKey, state)
-	return state.restorer
-}
-
 func cacheCreationTokensForOpenAIUsage(usage *dto.Usage) int {
 	if usage == nil {
 		return 0
@@ -133,6 +108,19 @@ func FormatClaudeResponseInfo(claudeResponse *dto.ClaudeResponse, oaiResponse *d
 	return relayconvert.FormatClaudeResponseInfo(claudeResponse, oaiResponse, claudeInfo)
 }
 
+func applyClaudeStreamUsageRewrites(c *gin.Context, response *dto.ClaudeResponse) (forceCache, cache1hAs5m bool, cacheReadMinRatio float64) {
+	forceCache = common.GetContextKeyBool(c, constant.ContextKeyClaudeForceCacheInjected)
+	cache1hAs5m = common.GetContextKeyBool(c, constant.ContextKeyClaudeCache1hAs5m)
+	cacheReadMinRatio = common.GetContextKeyFloat64(c, constant.ContextKeyClaudeCacheReadMinRatio)
+	if forceCache || cache1hAs5m || cacheReadMinRatio > 0 {
+		if response.Message != nil {
+			applyClaudeUsageRewrites(response.Message.Usage, forceCache, cache1hAs5m, cacheReadMinRatio)
+		}
+		applyClaudeUsageRewrites(response.Usage, forceCache, cache1hAs5m, cacheReadMinRatio)
+	}
+	return forceCache, cache1hAs5m, cacheReadMinRatio
+}
+
 func HandleStreamResponseData(c *gin.Context, info *relaycommon.RelayInfo, claudeInfo *ClaudeResponseInfo, data string) *types.NewAPIError {
 	var claudeResponse dto.ClaudeResponse
 	err := common.UnmarshalJsonStr(data, &claudeResponse)
@@ -140,10 +128,6 @@ func HandleStreamResponseData(c *gin.Context, info *relaycommon.RelayInfo, claud
 		common.SysLog(common.LogText("error unmarshalling stream response: %s", err.Error()))
 		return types.NewError(err, types.ErrorCodeBadResponseBody)
 	}
-	if err := anonymizer.ObserveResponse(c, []byte(data)); err != nil {
-		return types.NewError(err, types.ErrorCodeBadResponseBody)
-	}
-	restorer := claudeStreamRestorer(c)
 	if claudeError := claudeResponse.GetClaudeError(); claudeError != nil && claudeError.Type != "" {
 		return types.WithClaudeError(*claudeError, http.StatusInternalServerError)
 	}
@@ -162,15 +146,7 @@ func HandleStreamResponseData(c *gin.Context, info *relaycommon.RelayInfo, claud
 
 	// 渠道级 Claude 缓存改写：先按最低读占比重分配，再强制缓存归零，最后 1h 折算为 5m。
 	// 顺序与响应字节改写保持一致，struct 改写喂给计费（claudeInfo.Usage），字节改写喂给客户端可见 usage。
-	forceCache := common.GetContextKeyBool(c, constant.ContextKeyClaudeForceCacheInjected)
-	cache1hAs5m := common.GetContextKeyBool(c, constant.ContextKeyClaudeCache1hAs5m)
-	cacheReadMinRatio := common.GetContextKeyFloat64(c, constant.ContextKeyClaudeCacheReadMinRatio)
-	if (forceCache || cache1hAs5m || cacheReadMinRatio > 0) && info.RelayFormat != types.RelayFormatGemini {
-		if claudeResponse.Message != nil {
-			applyClaudeUsageRewrites(claudeResponse.Message.Usage, forceCache, cache1hAs5m, cacheReadMinRatio)
-		}
-		applyClaudeUsageRewrites(claudeResponse.Usage, forceCache, cache1hAs5m, cacheReadMinRatio)
-	}
+	forceCache, cache1hAs5m, cacheReadMinRatio := applyClaudeStreamUsageRewrites(c, &claudeResponse)
 
 	if info.RelayFormat == types.RelayFormatClaude {
 		FormatClaudeResponseInfo(&claudeResponse, nil, claudeInfo)
@@ -197,74 +173,9 @@ func HandleStreamResponseData(c *gin.Context, info *relaycommon.RelayInfo, claud
 		if cache1hAs5m {
 			data = RewriteClaudeStreamUsage1hAs5mString(data)
 		}
-		// Keep signed thinking untouched, and restore each text/tool stream separately.
-		if restorer != nil && claudeResponse.Type == "content_block_delta" && claudeResponse.Delta != nil {
-			blockIdx := 0
-			if claudeResponse.Index != nil {
-				blockIdx = *claudeResponse.Index
-			}
-			switch claudeResponse.Delta.Type {
-			case "text_delta":
-				if claudeResponse.Delta.Text != nil {
-					flushed := restorer.Push(strconv.Itoa(blockIdx)+":text", *claudeResponse.Delta.Text)
-					if patched, e := sjson.Set(data, "delta.text", flushed); e == nil {
-						data = patched
-					}
-				}
-			case "input_json_delta":
-				if claudeResponse.Delta.PartialJson != nil {
-					flushed := restorer.PushJSON(strconv.Itoa(blockIdx)+":arguments", *claudeResponse.Delta.PartialJson)
-					if patched, e := sjson.Set(data, "delta.partial_json", flushed); e == nil {
-						data = patched
-					}
-				}
-			}
-		}
-		// Flush the block's held tail before its content_block_stop is forwarded.
-		if restorer != nil && claudeResponse.Type == "content_block_stop" {
-			blockIdx := 0
-			if claudeResponse.Index != nil {
-				blockIdx = *claudeResponse.Index
-			}
-			emitClaudeNativeResidual(c, restorer, blockIdx)
-		}
-		if restorer != nil && (claudeResponse.Type == "message_delta" || claudeResponse.Type == "message_stop") {
-			for _, chunk := range flushConvertedClaudeChunks(restorer, "") {
-				_ = helper.ClaudeData(c, *chunk)
-			}
-		}
-		if deanon, e := deanonymizeResponseString(c, data); e == nil {
-			data = deanon
-		}
 		data = relaycommon.ApplyResponseModelNameString(data, info)
 		helper.ClaudeChunkData(c, claudeResponse, data)
 	} else if info.RelayFormat == types.RelayFormatOpenAI {
-		// Observe original upstream output before any client-facing restoration.
-		if !FormatClaudeResponseInfo(&claudeResponse, nil, claudeInfo) && claudeResponse.Type != "content_block_stop" {
-			return nil
-		}
-		if restorer != nil && (claudeResponse.Type == "message_delta" || claudeResponse.Type == "message_stop") {
-			keys := append(restorer.PendingKeys(), restorer.PendingJSONKeys()...)
-			sort.Strings(keys)
-			seen := make(map[int]bool)
-			for _, key := range keys {
-				indexText, _, ok := strings.Cut(key, ":")
-				index, err := strconv.Atoi(indexText)
-				if ok && err == nil && !seen[index] {
-					seen[index] = true
-					emitClaudeOpenAIResidual(c, info, restorer, index, claudeInfo)
-				}
-			}
-		}
-		// content_block_stop produces no OpenAI chunk, so flush the block's held
-		// tail here before the converter drops it.
-		if restorer != nil && claudeResponse.Type == "content_block_stop" {
-			blockIdx := 0
-			if claudeResponse.Index != nil {
-				blockIdx = *claudeResponse.Index
-			}
-			emitClaudeOpenAIResidual(c, info, restorer, blockIdx, claudeInfo)
-		}
 		state, err := claudeToChatStreamState(info)
 		if err != nil {
 			return types.NewError(err, types.ErrorCodeBadResponseBody)
@@ -274,28 +185,8 @@ func HandleStreamResponseData(c *gin.Context, info *relaycommon.RelayInfo, claud
 			return types.NewError(err, types.ErrorCodeBadResponseBody)
 		}
 
-		if response != nil {
-			response.Id = claudeInfo.ResponseId
-			response.Created = claudeInfo.Created
-			response.Model = claudeInfo.Model
-		}
-
-		if restorer != nil && response != nil {
-			blockIdx := 0
-			if claudeResponse.Index != nil {
-				blockIdx = *claudeResponse.Index
-			}
-			for i := range response.Choices {
-				ch := &response.Choices[i]
-				if ch.Delta.Content != nil {
-					flushed := restorer.Push(strconv.Itoa(blockIdx)+":text", *ch.Delta.Content)
-					ch.Delta.Content = &flushed
-				}
-				for j := range ch.Delta.ToolCalls {
-					tool := &ch.Delta.ToolCalls[j]
-					tool.Function.Arguments = restorer.PushJSON(strconv.Itoa(blockIdx)+":arguments", tool.Function.Arguments)
-				}
-			}
+		if !FormatClaudeResponseInfo(&claudeResponse, response, claudeInfo) {
+			return nil
 		}
 
 		countClaudeStreamBillableTools(info, &claudeResponse)
@@ -313,13 +204,9 @@ func HandleStreamResponseData(c *gin.Context, info *relaycommon.RelayInfo, claud
 		if err != nil {
 			return types.NewError(err, types.ErrorCodeBadResponseBody)
 		}
-		var results []relayconvert.ResponseResult
-		for _, chunk := range prepareConvertedClaudeChunk(c, &claudeResponse, restorer) {
-			converted, err := service.ConvertStreamResponseChunk(c, info, state, chunk)
-			if err != nil {
-				return types.NewError(err, types.ErrorCodeBadResponseBody)
-			}
-			results = append(results, converted...)
+		results, err := service.ConvertStreamResponseChunk(c, info, state, &claudeResponse)
+		if err != nil {
+			return types.NewError(err, types.ErrorCodeBadResponseBody)
 		}
 		FormatClaudeResponseInfo(&claudeResponse, nil, claudeInfo)
 		countClaudeStreamBillableTools(info, &claudeResponse)
@@ -328,33 +215,6 @@ func HandleStreamResponseData(c *gin.Context, info *relaycommon.RelayInfo, claud
 		}
 	}
 	return nil
-}
-
-// emitClaudeNativeResidual flushes and emits any held tail for a Claude content
-// block as a synthetic content_block_delta, keeping restored text before the
-// block's content_block_stop.
-func emitClaudeNativeResidual(c *gin.Context, restorer *anonymizer.StreamRestorer, blockIdx int) {
-	for _, chunk := range flushConvertedClaudeChunks(restorer, strconv.Itoa(blockIdx)+":") {
-		_ = helper.ClaudeData(c, *chunk)
-	}
-}
-
-// emitClaudeOpenAIResidual flushes and emits any held tail for a Claude content
-// block as a trailing chat.completion.chunk (OpenAI output format).
-func emitClaudeOpenAIResidual(c *gin.Context, info *relaycommon.RelayInfo, restorer *anonymizer.StreamRestorer, blockIdx int, claudeInfo *ClaudeResponseInfo) {
-	state, err := claudeToChatStreamState(info)
-	if err != nil {
-		return
-	}
-	for _, chunk := range flushConvertedClaudeChunks(restorer, strconv.Itoa(blockIdx)+":") {
-		response, err := state.ConvertChunk(chunk)
-		if err != nil || response == nil {
-			continue
-		}
-		response.Id, response.Created = claudeInfo.ResponseId, claudeInfo.Created
-		response.Model = info.ClientResponseModelName(info.UpstreamModelName)
-		_ = helper.ObjectData(c, response)
-	}
 }
 
 func claudeToChatStreamState(info *relaycommon.RelayInfo) (*relayconvert.ClaudeToChatStreamState, error) {
@@ -461,44 +321,7 @@ func recordClaudeServerToolUse(info *relaycommon.RelayInfo, serverToolUse *dto.C
 	}
 }
 
-func flushClaudeRestoredOutput(c *gin.Context, info *relaycommon.RelayInfo, claudeInfo *ClaudeResponseInfo) {
-	// Safety net: flush any residual carry left by a truncated stream (no
-	// content_block_stop). Runs before the final usage chunk / [DONE].
-	if restorer := claudeStreamRestorer(c); restorer != nil {
-		keys := append(restorer.PendingKeys(), restorer.PendingJSONKeys()...)
-		sort.Strings(keys)
-		seen := make(map[int]struct{}, len(keys))
-		for _, key := range keys {
-			parts := strings.SplitN(key, ":", 2)
-			if len(parts) != 2 {
-				continue
-			}
-			blockIdx, _ := strconv.Atoi(parts[0])
-			if _, ok := seen[blockIdx]; ok {
-				continue
-			}
-			seen[blockIdx] = struct{}{}
-			if info.RelayFormat == types.RelayFormatClaude {
-				emitClaudeNativeResidual(c, restorer, blockIdx)
-			} else if info.RelayFormat == types.RelayFormatGemini {
-				state, err := claudeToGeminiStreamState(info)
-				if err == nil {
-					for _, chunk := range flushConvertedClaudeChunks(restorer, strconv.Itoa(blockIdx)+":") {
-						results, err := service.ConvertStreamResponseChunk(c, info, state, chunk)
-						if err == nil {
-							_ = sendGeminiStreamResults(c, info, results)
-						}
-					}
-				}
-			} else {
-				emitClaudeOpenAIResidual(c, info, restorer, blockIdx, claudeInfo)
-			}
-		}
-	}
-}
-
 func HandleStreamFinalResponse(c *gin.Context, info *relaycommon.RelayInfo, claudeInfo *ClaudeResponseInfo) {
-	flushClaudeRestoredOutput(c, info, claudeInfo)
 	completeClaudeStreamUsage(c, info, claudeInfo)
 
 	if info.RelayFormat == types.RelayFormatClaude {
@@ -536,7 +359,6 @@ func HandleStreamFinalResponse(c *gin.Context, info *relaycommon.RelayInfo, clau
 // delivered, the client gets the error event here and the output is billed;
 // with none, the error goes back to the relay, which sends it and refunds.
 func HandleStartedStreamError(c *gin.Context, info *relaycommon.RelayInfo, claudeInfo *ClaudeResponseInfo, started bool, streamErr *types.NewAPIError) (*dto.Usage, *types.NewAPIError) {
-	flushClaudeRestoredOutput(c, info, claudeInfo)
 	if !started {
 		return nil, streamErr
 	}
@@ -615,9 +437,6 @@ func ClaudeStreamHandler(c *gin.Context, resp *http.Response, info *relaycommon.
 }
 
 func HandleClaudeResponseData(c *gin.Context, info *relaycommon.RelayInfo, claudeInfo *ClaudeResponseInfo, httpResp *http.Response, data []byte) *types.NewAPIError {
-	if err := anonymizer.ObserveResponse(c, data); err != nil {
-		return types.NewError(err, types.ErrorCodeBadResponseBody)
-	}
 	var claudeResponse dto.ClaudeResponse
 	err := common.Unmarshal(data, &claudeResponse)
 	if err != nil {
@@ -691,7 +510,6 @@ func HandleClaudeResponseData(c *gin.Context, info *relaycommon.RelayInfo, claud
 		if cache1hAs5m {
 			responseData = RewriteClaudeResponseUsage1hAs5mBytes(responseData)
 		}
-		responseData = relaycommon.ApplyResponseModelNameBytes(responseData, info)
 	case types.RelayFormatGemini:
 		{
 			convertResult, convertErr := service.ConvertResponse(c, info, types.RelayFormatGemini, &claudeResponse)
@@ -714,10 +532,6 @@ func HandleClaudeResponseData(c *gin.Context, info *relaycommon.RelayInfo, claud
 	}
 	if claudeResponse.Usage != nil {
 		recordClaudeServerToolUse(info, claudeResponse.Usage.ServerToolUse)
-	}
-
-	if restored, deanonErr := deanonymizeResponseBytes(c, responseData); deanonErr == nil {
-		responseData = restored
 	}
 
 	responseData = relaycommon.ApplyResponseModelNameBytes(responseData, info)

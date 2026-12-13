@@ -415,11 +415,6 @@ export type OperationsSettings = {
   'runtime_setting.search_rate_limit_duration': number
   'runtime_setting.azure_default_api_version': string
   'runtime_setting.max_file_download_mb': number
-  'runtime_setting.anonymization_local_ner_model_dir': string
-  'runtime_setting.anonymization_presidio_url': string
-  'runtime_setting.anonymization_context_ttl_seconds': number
-  'runtime_setting.anonymization_max_contexts': number
-  'runtime_setting.anonymization_max_context_kb': number
   'runtime_setting.force_stream_option_enabled': boolean
   'runtime_setting.count_token_enabled': boolean
   'runtime_setting.get_media_token_enabled': boolean
@@ -445,13 +440,6 @@ export type SecuritySettings = {
   ModelRequestRateLimitDurationMinutes: number
   ModelRequestRateLimitGroup: string
   ModelRequestRateLimitUser: string
-  CheckSensitiveEnabled: boolean
-  CheckSensitiveOnPromptEnabled: boolean
-  SensitiveErrorReturnWordsEnabled: boolean
-  AnonymizationEnabled: boolean
-  AnonymizationStrictContextEnabled: boolean
-  AnonymizationStableSurrogates: boolean
-  SensitiveWords: string
   'fetch_setting.enable_ssrf_protection': boolean
   'fetch_setting.allow_private_ip': boolean
   'fetch_setting.domain_filter_mode': boolean

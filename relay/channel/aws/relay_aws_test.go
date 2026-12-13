@@ -511,6 +511,34 @@ func TestAwsStreamHandlerUsesFinalUpstreamUsage(t *testing.T) {
 	assert.Contains(t, recorder.Body.String(), "[DONE]")
 }
 
+func TestAwsStreamHandlerRecordsPartialClaudeFailure(t *testing.T) {
+	var body bytes.Buffer
+	for _, event := range []string{
+		`{"type":"message_start","message":{"id":"msg_test","model":"claude-test","usage":{"input_tokens":100,"output_tokens":0}}}`,
+		`{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"partial"}}`,
+		`{"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}`,
+	} {
+		require.NoError(t, writeAwsStreamEvent(&body, event))
+	}
+	client := newAwsTestClient(awsHTTPClientFunc(func(request *http.Request) (*http.Response, error) {
+		return newAwsStreamResponse(request, io.NopCloser(&body)), nil
+	}))
+	recorder := httptest.NewRecorder()
+	ctx := newAwsTestContext(recorder, context.Background())
+	info := newAwsTestRelayInfo()
+	handlerErr, usage := awsStreamHandler(ctx, info, &Adaptor{AwsClient: client, AwsReq: newAwsStreamInput()})
+
+	require.Nil(t, handlerErr)
+	require.NotNil(t, usage)
+	require.Positive(t, usage.CompletionTokens)
+	require.Contains(t, recorder.Body.String(), `"overloaded_error"`)
+	require.Equal(t, 1, strings.Count(recorder.Body.String(), `"error":`))
+	require.True(t, info.StreamStatus.ResponseFailed())
+	status, ok := common.GetContextKeyType[*relaycommon.StreamStatus](ctx, constant.ContextKeyResponseStreamStatus)
+	require.True(t, ok)
+	require.Same(t, info.StreamStatus, status)
+}
+
 func TestAwsStreamHandlerStopsAtClientCancellation(t *testing.T) {
 	originalRelayTimeout := common.RelayTimeout
 	common.RelayTimeout = 0

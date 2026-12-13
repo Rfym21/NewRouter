@@ -10,6 +10,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/samber/lo"
+	"new-router/common"
 	"new-router/constant"
 	"new-router/relay/channel"
 	"new-router/relay/channel/claude"
@@ -184,6 +185,9 @@ func (a *Adaptor) ConvertRerankRequest(c *gin.Context, relayMode int, request dt
 func (a *Adaptor) GetRequestURL(info *relaycommon.RelayInfo) (string, error) {
 	if err := a.resolve(nil, info); err != nil {
 		return "", err
+	}
+	if shouldUseGeminiStreamURL(a.converter, info) && info.RelayMode == relayconstant.RelayModeGemini {
+		info.DisablePing = true
 	}
 	return a.routeURL(info)
 }
@@ -423,12 +427,13 @@ func (a *Adaptor) resolve(c *gin.Context, info *relaycommon.RelayInfo) error {
 
 func incomingRequestPath(c *gin.Context, info *relaycommon.RelayInfo) string {
 	if c != nil && c.Request != nil && c.Request.URL != nil {
-		return c.Request.URL.Path
+		return common.NormalizeRelayPath(c.Request.URL.Path)
 	}
 	if info == nil {
 		return ""
 	}
-	return strings.Split(info.RequestURLPath, "?")[0]
+	path, _, _ := strings.Cut(info.RequestURLPath, "?")
+	return common.NormalizeRelayPath(path)
 }
 
 func (a *Adaptor) routeURL(info *relaycommon.RelayInfo) (string, error) {
@@ -535,7 +540,8 @@ func shouldUseGeminiStreamURL(converter string, info *relaycommon.RelayInfo) boo
 	return info != nil &&
 		info.IsStream &&
 		(converter == relayconvert.ConverterOpenAIChatToGeminiContent ||
-			converter == relayconvert.ConverterOpenAIResponsesToGemini)
+			converter == relayconvert.ConverterOpenAIResponsesToGemini ||
+			(converter == relayconvert.ConverterNone && info.RelayFormat == types.RelayFormatGemini))
 }
 
 func useGeminiStreamGenerateContentURL(parsedURL *url.URL) {

@@ -205,13 +205,6 @@ func toFloat64(value any) float64 {
 	}
 }
 
-func sanitizeUserLogs(logs []*Log) {
-	for _, log := range logs {
-		log.ChannelName = ""
-		log.Other = formatLogOtherJSON(log.Other, logOtherVisibilityUser)
-	}
-}
-
 func fillLogChannelNames(logs []*Log) error {
 	channelIds := make(map[int]struct{})
 	for _, log := range logs {

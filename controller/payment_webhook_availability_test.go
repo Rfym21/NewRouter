@@ -1,6 +1,7 @@
 package controller
 
 import (
+	"bytes"
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/x509"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/Calcium-Ion/go-epay/epay"
 	"github.com/gin-gonic/gin"
+	"github.com/stripe/stripe-go/v81/webhook"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"new-router/common"
@@ -43,6 +45,59 @@ func TestStripeWebhookEnabledRequiresTopUpAndWebhookConfig(t *testing.T) {
 
 	setting.StripePriceId = ""
 	require.False(t, isStripeWebhookEnabled())
+}
+
+func TestStripeCheckoutOrderBinding(t *testing.T) {
+	database, _ := newAuditTestDatabase(t, "sqlite", "")
+	useLogExportDatabases(t, database, database, common.DatabaseTypeSQLite, common.DatabaseTypeSQLite)
+	require.NoError(t, database.AutoMigrate(&model.TopUp{}, &model.SubscriptionOrder{}, &model.User{}, &model.Log{}))
+	originalAPISecret, originalWebhookSecret, originalPrice := setting.StripeApiSecret, setting.StripeWebhookSecret, setting.StripePriceId
+	t.Cleanup(func() {
+		setting.StripeApiSecret, setting.StripeWebhookSecret, setting.StripePriceId = originalAPISecret, originalWebhookSecret, originalPrice
+	})
+	setting.StripeApiSecret, setting.StripeWebhookSecret, setting.StripePriceId = "test", "local-webhook-test", "price_test"
+	user := model.User{Username: "checkout-user"}
+	require.NoError(t, database.Create(&user).Error)
+	payment := model.TopUp{
+		UserId: user.Id, TradeNo: stripeTradeNo("cs_payment"), PaymentProvider: model.PaymentProviderStripe,
+		PaymentMethod: model.PaymentMethodStripe, Status: common.TopUpStatusPending, Amount: 1, Money: 1,
+	}
+	require.NoError(t, payment.Insert())
+	legacy := payment
+	legacy.Id, legacy.TradeNo = 0, "ref_previous"
+	require.NoError(t, legacy.Insert())
+	order := model.SubscriptionOrder{
+		UserId: user.Id, TradeNo: stripeTradeNo("cs_subscription"), PaymentProvider: model.PaymentProviderStripe,
+		PaymentMethod: model.PaymentMethodStripe, Status: common.TopUpStatusPending,
+	}
+	require.NoError(t, order.Insert())
+	deliver := func(eventType, sessionID, status string) int {
+		t.Helper()
+		payload, err := common.Marshal(gin.H{
+			"type": eventType, "object": "event", "data": gin.H{"object": gin.H{
+				"id": sessionID, "client_reference_id": legacy.TradeNo, "status": status, "payment_status": "paid",
+			}},
+		})
+		require.NoError(t, err)
+		signed := webhook.GenerateTestSignedPayload(&webhook.UnsignedPayload{Payload: payload, Secret: setting.StripeWebhookSecret})
+		recorder := httptest.NewRecorder()
+		ctx, _ := gin.CreateTestContext(recorder)
+		ctx.Request = httptest.NewRequest(http.MethodPost, "/api/stripe/webhook", bytes.NewReader(payload))
+		ctx.Request.Header.Set("Stripe-Signature", signed.Header)
+		StripeWebhook(ctx)
+		return recorder.Code
+	}
+	require.Equal(t, http.StatusBadRequest, deliver("checkout.session.completed", "", "complete"))
+	require.Equal(t, http.StatusOK, deliver("checkout.session.completed", "cs_old", "complete"))
+	require.Equal(t, http.StatusOK, deliver("checkout.session.completed", "cs_payment", "complete"))
+	require.Equal(t, http.StatusOK, deliver("checkout.session.async_payment_succeeded", "cs_payment", "complete"))
+	require.Equal(t, http.StatusOK, deliver("checkout.session.expired", "cs_subscription", "expired"))
+	require.Equal(t, common.TopUpStatusSuccess, model.GetTopUpByTradeNo(payment.TradeNo).Status)
+	require.Equal(t, common.TopUpStatusPending, model.GetTopUpByTradeNo(legacy.TradeNo).Status)
+	require.Equal(t, common.TopUpStatusExpired, model.GetSubscriptionOrderByTradeNo(order.TradeNo).Status)
+	quota, err := model.GetUserQuota(user.Id, true)
+	require.NoError(t, err)
+	require.Equal(t, user.Quota+int(common.QuotaPerUnit), quota)
 }
 
 func TestCreemWebhookEnabledRequiresTopUpAndWebhookConfig(t *testing.T) {

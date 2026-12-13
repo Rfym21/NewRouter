@@ -48,8 +48,12 @@ func TestBackgroundExportGeneratesCompressedCsv(t *testing.T) {
 	DB, LOG_DB, common.LogDir = db, db, &dir
 	t.Cleanup(func() { DB, LOG_DB, common.LogDir = previousDB, previousLog, previousDir })
 	require.NoError(t, db.AutoMigrate(&Log{}, &LogExportJob{}))
-	require.NoError(t, db.Create(&[]Log{{UserId: 1, CreatedAt: 10, RequestId: "first"}, {UserId: 1, CreatedAt: 20, RequestId: "second"}, {UserId: 2, CreatedAt: 30, RequestId: "other"}}).Error)
-	job, err := CreateLogExportJob(1, "alice", false, LogExportFilters{StartTimestamp: 1, EndTimestamp: 40}, []string{"request_id"})
+	require.NoError(t, db.Create(&[]Log{
+		{UserId: 1, CreatedAt: 10, RequestId: "first", Type: LogTypeConsume, Content: "normal"},
+		{UserId: 1, CreatedAt: 20, RequestId: "second", Type: LogTypeError, Content: "dial tcp 192.0.2.1:443: timeout"},
+		{UserId: 2, CreatedAt: 30, RequestId: "other"},
+	}).Error)
+	job, err := CreateLogExportJob(1, "alice", false, LogExportFilters{StartTimestamp: 1, EndTimestamp: 40}, []string{"request_id", "details"})
 	require.NoError(t, err)
 	RunLogExportJob(job.Id)
 	require.NoError(t, db.First(job, job.Id).Error)
@@ -64,6 +68,6 @@ func TestBackgroundExportGeneratesCompressedCsv(t *testing.T) {
 	rows, err := csv.NewReader(gz).ReadAll()
 	require.NoError(t, err)
 	require.Len(t, rows, 3)
-	require.Equal(t, "second", rows[1][0])
-	require.Equal(t, "first", rows[2][0])
+	require.Equal(t, []string{"Network connection failed or server not responding", "second"}, rows[1])
+	require.Equal(t, []string{"normal", "first"}, rows[2])
 }

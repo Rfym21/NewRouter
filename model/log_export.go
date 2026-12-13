@@ -218,6 +218,9 @@ func ListLogExportJobs(userId int, isAdmin bool, startIdx int, num int) ([]*LogE
 	var jobs []*LogExportJob
 	err := tx.Order("id desc").Limit(num).Offset(startIdx).Find(&jobs).Error
 	if err == nil {
+		for _, job := range jobs {
+			job.Error = common.PublicErrorText(job.Error)
+		}
 		err = attachLogExportShares(jobs)
 	}
 	return jobs, total, err
@@ -233,6 +236,7 @@ func GetLogExportJob(id int, userId int, isAdmin bool) (*LogExportJob, error) {
 	if err := tx.First(&job).Error; err != nil {
 		return nil, err
 	}
+	job.Error = common.PublicErrorText(job.Error)
 	if job.Status == LogExportStatusCompleted && job.ExpiresAt > 0 && job.ExpiresAt < time.Now().Unix() {
 		_ = expireLogExportJob(&job)
 		job.Status = LogExportStatusExpired
@@ -581,7 +585,7 @@ func RunLogExportJob(id int) {
 func markLogExportFailed(id int, err error) error {
 	return DB.Model(&LogExportJob{}).Where("id = ?", id).Updates(map[string]any{
 		"status":     LogExportStatusFailed,
-		"error":      err.Error(),
+		"error":      common.PublicError(err).Error(),
 		"updated_at": time.Now().Unix(),
 	}).Error
 }
@@ -651,7 +655,8 @@ func generateLogExportFile(job *LogExportJob) error {
 	channelNames := map[int]string{}
 	err = streamLogs(tx.WithContext(context.Background()), "logs.created_at desc, logs.id desc", func(log *Log) error {
 		if !job.IsAdmin {
-			sanitizeUserLogs([]*Log{log})
+			log.ChannelName = ""
+			log.formatForViewer(logOtherVisibilityUser)
 		} else {
 			if name, ok := channelNames[log.ChannelId]; ok {
 				log.ChannelName = name
@@ -661,7 +666,7 @@ func generateLogExportFile(job *LogExportJob) error {
 				}
 				channelNames[log.ChannelId] = log.ChannelName
 			}
-			FormatRootLogs([]*Log{log})
+			log.formatForViewer(logOtherVisibilityRoot)
 		}
 		if err := csvWriter.Write(buildLogExportRow(log, columns)); err != nil {
 			return err

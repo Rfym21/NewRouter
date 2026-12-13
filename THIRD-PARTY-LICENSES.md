@@ -17,7 +17,7 @@ Transitive dependencies should be audited before a final external release.
 | backend  | production  | Go        | `github.com/MoeForge/moejs`                             | `v0.1.0`                             | Apache-2.0              |
 | backend  | production  | Go        | `github.com/abema/go-mp4`                               | `v1.4.1`                             | MIT                     |
 | backend  | test        | Go        | `github.com/alicebob/miniredis/v2`                      | `v2.38.0`                            | MIT                     |
-| backend  | production  | Go        | `github.com/andybalholm/brotli`                         | `v1.2.0`                             | MIT                     |
+| backend  | production  | Go        | `github.com/andybalholm/brotli`                         | `v1.2.7`                             | MIT                     |
 | backend  | production  | Go        | `github.com/anknown/ahocorasick`                        | `v0.0.0-20190904063843-d75dbd5169c0` | MIT                     |
 | backend  | production  | Go        | `github.com/aws/aws-sdk-go-v2`                          | `v1.41.5`                            | Apache-2.0              |
 | backend  | production  | Go        | `github.com/aws/aws-sdk-go-v2/aws/protocol/eventstream` | `v1.7.8`                             | Apache-2.0              |
@@ -51,7 +51,7 @@ Transitive dependencies should be audited before a final external release.
 | backend  | production  | Go        | `github.com/jinzhu/copier`                              | `v0.4.0`                             | MIT                     |
 | backend  | production  | Go        | `github.com/joho/godotenv`                              | `v1.5.1`                             | MIT                     |
 | backend  | test        | Go        | `github.com/json-iterator/go`                           | `v1.1.12`                            | MIT                     |
-| backend  | production  | Go        | `github.com/klauspost/compress`                         | `v1.18.7`                            | BSD-3-Clause            |
+| backend  | production  | Go        | `github.com/klauspost/compress`                         | `v1.20.2`                            | BSD-3-Clause            |
 | backend  | production  | Go        | `github.com/ledongthuc/pdf`                             | `v0.0.0-20261020125853-5e46805f718e` | BSD-3-Clause            |
 | backend  | production  | Go        | `github.com/mewkiz/flac`                                | `v1.0.13`                            | Unlicense               |
 | backend  | production  | Go        | `github.com/nicksnyder/go-i18n/v2`                      | `v2.6.1`                             | MIT                     |
@@ -73,13 +73,13 @@ Transitive dependencies should be audited before a final external release.
 | backend  | production  | Go        | `github.com/waffo-com/waffo-go`                         | `v1.3.2`                             | MIT                     |
 | backend  | production  | Go        | `github.com/waffo-com/waffo-pancake-sdk-go`             | `v0.3.1`                             | MIT                     |
 | backend  | production  | Go        | `github.com/yapingcat/gomedia`                          | `v0.0.0-20240906162731-17feea57090c` | MIT                     |
-| backend  | production  | Go        | `golang.org/x/crypto`                                   | `v0.52.0`                            | BSD-3-Clause            |
-| backend  | production  | Go        | `golang.org/x/image`                                    | `v0.41.0`                            | BSD-3-Clause            |
-| backend  | production  | Go        | `golang.org/x/net`                                      | `v0.55.0`                            | BSD-3-Clause            |
+| backend  | production  | Go        | `golang.org/x/crypto`                                   | `v0.61.0`                            | BSD-3-Clause            |
+| backend  | production  | Go        | `golang.org/x/image`                                    | `v0.49.0`                            | BSD-3-Clause            |
+| backend  | production  | Go        | `golang.org/x/net`                                      | `v0.65.0`                            | BSD-3-Clause            |
 | backend  | production  | Go        | `golang.org/x/oauth2`                                   | `v0.36.0`                            | BSD-3-Clause            |
-| backend  | production  | Go        | `golang.org/x/sync`                                     | `v0.20.0`                            | BSD-3-Clause            |
-| backend  | production  | Go        | `golang.org/x/sys`                                      | `v0.45.0`                            | BSD-3-Clause            |
-| backend  | production  | Go        | `golang.org/x/text`                                     | `v0.37.0`                            | BSD-3-Clause            |
+| backend  | production  | Go        | `golang.org/x/sync`                                     | `v0.25.0`                            | BSD-3-Clause            |
+| backend  | production  | Go        | `golang.org/x/sys`                                      | `v0.51.0`                            | BSD-3-Clause            |
+| backend  | production  | Go        | `golang.org/x/text`                                     | `v0.45.0`                            | BSD-3-Clause            |
 | backend  | production  | Go        | `gopkg.in/yaml.v3`                                      | `v3.0.1`                             | Apache-2.0 OR MIT       |
 | backend  | production  | Go        | `gorm.io/driver/clickhouse`                             | `v0.6.0`                             | MIT                     |
 | backend  | production  | Go        | `gorm.io/driver/mysql`                                  | `v1.5.7`                             | MIT                     |
@@ -93,8 +93,8 @@ Transitive dependencies should be audited before a final external release.
 | web      | production  | npm       | `@codemirror/view`                                      | `6.43.6`                             | MIT                     |
 | web      | production  | npm       | `@fontsource-variable/lora`                             | `5.3.0`                              | OFL-1.1                 |
 | web      | production  | npm       | `@fontsource-variable/public-sans`                      | `5.3.0`                              | OFL-1.1                 |
-| web      | production  | npm       | `@hookform/resolvers`                                   | `5.4.0`                              | MIT                     |
-| web      | production  | npm       | `@hugeicons/core-free-icons`                            | `4.2.2`                              | MIT                     |
+| web      | production  | npm       | `@hookform/resolvers`                                   | `7.0.5`                              | MIT                     |
+| web      | production  | npm       | `@hugeicons/core-free-icons`                            | `4.4.0`                              | MIT                     |
 | web      | production  | npm       | `@hugeicons/react`                                      | `1.1.9`                              | MIT                     |
 | web      | production  | npm       | `@lezer/highlight`                                      | `1.2.3`                              | MIT                     |
 | web      | production  | npm       | `@lobehub/icons`                                        | `5.22.0`                             | MIT                     |
@@ -111,7 +111,7 @@ Transitive dependencies should be audited before a final external release.
 | web      | production  | npm       | `clsx`                                                  | `2.1.1`                              | MIT                     |
 | web      | production  | npm       | `cmdk`                                                  | `1.1.1`                              | MIT                     |
 | web      | production  | npm       | `dayjs`                                                 | `1.11.21`                            | MIT                     |
-| web      | production  | npm       | `dompurify`                                             | `3.4.17`                             | Apache-2.0 OR MPL-2.0   |
+| web      | production  | npm       | `dompurify`                                             | `3.5.1`                             | Apache-2.0 OR MPL-2.0   |
 | web      | production  | npm       | `i18next`                                               | `26.5.12`                            | MIT                     |
 | web      | production  | npm       | `i18next-browser-languagedetector`                      | `8.2.1`                              | MIT                     |
 | web      | production  | npm       | `input-otp`                                             | `1.5.0`                              | MIT                     |
@@ -147,7 +147,7 @@ Transitive dependencies should be audited before a final external release.
 | web      | production  | npm       | `zod`                                                   | `4.4.3`                              | MIT                     |
 | web      | production  | npm       | `zustand`                                               | `5.0.14`                             | MIT                     |
 | web      | development | npm       | `@rsbuild/core`                                         | `2.1.6`                              | MIT                     |
-| web      | development | npm       | `@rsbuild/plugin-react`                                 | `2.1.0`                              | MIT                     |
+| web      | development | npm       | `@rsbuild/plugin-react`                                 | `2.1.1`                              | MIT                     |
 | web      | development | npm       | `@rsbuild/plugin-tailwindcss`                           | `2.0.3`                              | MIT                     |
 | web      | development | npm       | `@tanstack/react-query-devtools`                        | `5.105.0`                            | MIT                     |
 | web      | development | npm       | `@tanstack/react-router-devtools`                       | `1.167.0`                            | MIT                     |
@@ -155,7 +155,7 @@ Transitive dependencies should be audited before a final external release.
 | web      | development | npm       | `@testing-library/jest-dom`                             | `7.0.0`                              | MIT                     |
 | web      | development | npm       | `@testing-library/react`                                | `16.3.2`                             | MIT                     |
 | web      | development | npm       | `@testing-library/user-event`                           | `14.6.1`                             | MIT                     |
-| web      | development | npm       | `@types/node`                                           | `26.1.1`                             | MIT                     |
+| web      | development | npm       | `@types/node`                                           | `26.6.6`                             | MIT                     |
 | web      | development | npm       | `@types/node-forge`                                     | `1.3.14`                             | MIT                     |
 | web      | development | npm       | `@types/react`                                          | `19.2.17`                            | MIT                     |
 | web      | development | npm       | `@types/react-dom`                                      | `19.2.3`                             | MIT                     |
@@ -164,7 +164,7 @@ Transitive dependencies should be audited before a final external release.
 | web      | development | npm       | `jsdom`                                                 | `29.1.1`                             | MIT                     |
 | web      | development | npm       | `knip`                                                  | `6.44.0`                             | ISC                     |
 | web      | development | npm       | `oxfmt`                                                 | `0.72.0`                             | MIT                     |
-| web      | development | npm       | `oxlint`                                                | `1.74.0`                             | MIT                     |
+| web      | development | npm       | `oxlint`                                                | `1.93.0`                             | MIT                     |
 | web      | development | npm       | `shadcn`                                                | `4.13.1`                             | MIT                     |
 | web      | development | npm       | `vitest`                                                | `5.0.5`                              | MIT                     |
 | electron | development | npm       | `cross-env`                                             | `7.0.3`                              | MIT                     |

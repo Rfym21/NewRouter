@@ -55,8 +55,14 @@ func TestClaudeMalformedStreamFlushesValidatedCarryWithoutCompletion(t *testing.
 		`data: not-json`, "",
 	}, "\n")
 	response := &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": {"text/event-stream"}}, Body: io.NopCloser(strings.NewReader(body))}
-	_, apiErr := ClaudeStreamHandler(c, response, info)
-	require.NotNil(t, apiErr)
+	usage, apiErr := ClaudeStreamHandler(c, response, info)
+	require.Nil(t, apiErr)
+	require.True(t, info.StreamStatus.ResponseFailed())
+	require.NotNil(t, usage)
+	require.Equal(t, 2, usage.PromptTokens)
+	require.Positive(t, usage.CompletionTokens)
+	require.Equal(t, 1, strings.Count(recorder.Body.String(), "event: error\n"))
+	require.Less(t, strings.LastIndex(recorder.Body.String(), "event: content_block_delta\n"), strings.Index(recorder.Body.String(), "event: error\n"))
 	var restored strings.Builder
 	for _, line := range strings.Split(recorder.Body.String(), "\n") {
 		if strings.HasPrefix(line, "data: ") {

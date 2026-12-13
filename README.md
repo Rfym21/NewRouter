@@ -4,11 +4,19 @@ https://github.com/Rfym21/WorkSpace/tree/main/Projects/NewRouter (Current)
 
 https://github.com/QuantumNous/new-api (Upstream)
 
-当前同步基准：官方 `main` 的 Commit(`04dfcbb7128982d78b63a2ecb15f6d20c7305f44`)，同步日期 2026-12-02。
+当前同步基准为官方 `main` 的 `eb34206a16231ab7ba2ad86c1f9390fd446b0ead`，同步日期 2026-12-13，New Router 版本 `2.1.13`。
 
 最初基于 Commit(`4e570389dd433a717373ce9c9b822b59f5ed3d5d`) 二次开发。
 
-本次同步覆盖 `a1d1fb0` 到 `04dfcbb` 的 35 个官方提交，继续保留 New Router 的渠道标签权限、计费扩展、模型与响应去匿名化、日志异步导出和分享、审计日志二次验证清除，以及自定义前端。提交覆盖、冲突适配与验证结果见 [同步审查记录](docs/upstream-sync-2026-12-02.md)。
+本次同步覆盖 `04dfcbb` 到 `eb34206` 的 32 个官方提交。[官方差异](https://github.com/QuantumNous/new-api/compare/04dfcbb7128982d78b63a2ecb15f6d20c7305f44...eb34206a16231ab7ba2ad86c1f9390fd446b0ead)
+
+- Stripe 充值和订阅按服务端创建的 Checkout Session 匹配订单。升级前请核对待付款和延迟到账订单。旧版只保存 `ref_` 或 `sub_ref_` 订单号，跨版本到账须在 Stripe 按事件 ID 核对用户、金额和支付状态后人工处理，避免重复入账。
+- 订阅最终补扣以套餐剩余额度为上限，超出部分记入日志。失败任务只退预扣，低余额提醒按结算后余额去重。轮询未完成任务使用状态索引。
+- Claude 流已发送事件后遇错时在原流结束，刷新去匿名化缓冲，按已送达的输出结算。OpenAI 首响按首个非空输出统计，支持自定义工具和 `gpt-6.3-astra`。修复 Gemini 流式结束标记和高级自定义渠道转发。
+- 插件支持只读 GET 路由，可查询可见模型和上游资源。新增 HappyWan，Vidu 优先返回带水印视频。火山引擎渠道支持拉取模型。
+- 网络和数据库错误在响应、任务及日志导出中脱敏。自定义页脚使用 HTML 过滤，价格同步保留分页，分组名按原文显示和搜索。
+
+2026-12-02 同步覆盖 `a1d1fb0` 到 `04dfcbb` 的 35 个官方提交，继续保留 New Router 的渠道标签权限、计费扩展、模型与响应去匿名化、日志异步导出和分享、审计日志二次验证清除，以及自定义前端。提交覆盖、冲突适配与验证结果见 [同步审查记录](docs/upstream-sync-2026-12-02.md)。
 
 - 插件 API v1 拆为可独立测试的 `pluginkit` 模块；原 `pkg/jsplugin` 保留宿主接入和兼容别名，继续支持本地共享配置、流式上下文、客户端指纹及拒绝消息披露策略。
 - 插件市场支持批量更新，提供商插件路由可逐渠道开关；放宽即时图片响应与 JSON 克隆限制，修复图片参数覆盖、JSON 转 multipart 和私有渠道任务媒体下载。
@@ -71,6 +79,6 @@ https://github.com/QuantumNous/new-api (Upstream)
 - 日志支持直接 CSV 下载、查询时间范围设置和消息国际化；原有异步压缩导出、分享及管理员管理继续保留。
 - 更新日期时间选择、字体、图标、渠道刷新、用户分组筛选、账号独立 Playground 数据及相关依赖。
 
-构建需要 Go 1.26.10 或更高版本，前端使用 Bun 1.4.4。旧面板访问令牌在新版首次启动后有 30 天迁移期；可在安全设置中创建新的权限令牌。默认消息和服务端日志语言可通过 `DEFAULT_LANGUAGE` 设置。
+构建需要 Go 1.26.12 或更高版本，前端使用 Bun 1.4.4。旧面板访问令牌在新版首次启动后有 30 天迁移期；可在安全设置中创建新的权限令牌。默认消息和服务端日志语言可通过 `DEFAULT_LANGUAGE` 设置。
 
 GitHub Actions 支持手动运行，或在 `main` 分支的 `VERSION` 文件变化时，编译六个平台的可执行文件、发布 GitHub Releases，并推送 Linux 双架构镜像到 GHCR。触发方式、版本格式和镜像使用方法见 [编译与发布说明](.github/README.md)。

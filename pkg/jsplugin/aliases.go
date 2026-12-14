@@ -28,6 +28,7 @@ type (
 	ExchangedToken         = pluginkit.ExchangedToken
 	FetchRequest           = pluginkit.FetchRequest
 	FetchResponse          = pluginkit.FetchResponse
+	GuardSpan              = pluginkit.GuardSpan
 	Fetcher                = pluginkit.Fetcher
 	Fixture                = pluginkit.Fixture
 	FixtureCase            = pluginkit.FixtureCase

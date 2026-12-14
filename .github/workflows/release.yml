@@ -78,7 +78,7 @@ jobs:
             core.setOutput('prerelease', String(version.includes('-')));
 
   frontend:
-    name: Build embedded frontend
+    name: Prepare frontend and AstrLink Guard
     needs: prepare
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -101,11 +101,16 @@ jobs:
           VITE_REACT_APP_VERSION: ${{ needs.prepare.outputs.build_version }}
         run: bun run build
 
-      - name: Upload embedded frontend
+      - name: Download and verify AstrLink Guard
+        run: scripts/install-astrlink-guard.sh --download
+
+      - name: Upload shared release assets
         uses: actions/upload-artifact@v4
         with:
-          name: frontend-dist
-          path: web/dist/
+          name: release-assets
+          path: |
+            web/dist/
+            data/astrlink-guard/
           include-hidden-files: true
           if-no-files-found: error
           retention-days: 1
@@ -143,11 +148,11 @@ jobs:
       - name: Download Go modules
         run: go mod download
 
-      - name: Download embedded frontend
+      - name: Download shared release assets
         uses: actions/download-artifact@v4
         with:
-          name: frontend-dist
-          path: web/dist/
+          name: release-assets
+          path: .
 
       - name: Compile binary and package release
         shell: bash
@@ -169,6 +174,8 @@ jobs:
             -ldflags="-s -w -X new-router/common.Version=$BUILD_VERSION" \
             -o "build/$package/$binary" .
           cp VERSION LICENSE NOTICE THIRD-PARTY-LICENSES.md "build/$package/"
+          ASTRLINK_GUARD_DIR="build/$package/data/astrlink-guard" \
+            scripts/install-astrlink-guard.sh data/astrlink-guard
 
           if [[ "$GOOS" == "windows" ]]; then
             (cd build && zip -r "../dist/$package.zip" "$package")
@@ -295,5 +302,5 @@ jobs:
             ```
 
             Download the archive for your OS (linux, darwin/macOS, windows) and architecture (amd64 or arm64).
-            Each archive includes the embedded frontend, VERSION, and license notices.
+            Each archive includes the embedded frontend, the AstrLink Guard model in `data/astrlink-guard`, VERSION, and license notices.
             Verify downloaded archives against checksums.txt with `sha256sum --ignore-missing -c checksums.txt`.

@@ -80,11 +80,11 @@ func ResponsesSocket(c *gin.Context, info *relaycommon.RelayInfo, send func([]by
 	plan.capture(c, call.Group, call.Model, call.channelType(), call.Bound)
 	socket := &SocketResponse{capture: plan.response, send: send}
 	if plan.replies {
-		if instances := plan.scopeForChannel(StageReply, call.Group, call.Model, call.channelType(), call.Bound, call.ChannelID); len(instances) > 0 {
+		if instances := plan.scopeForChannel(StageReply, call.Group, call.Model, call.channelType(), call.Bound, call.ChannelID); len(instances) > 0 || plan.hasPlaceholders(call.Attempt) {
 			call.Format = string(types.RelayFormatOpenAIResponses)
 			check := newReplyCheck(c.Request.Context(), plan, instances)
 			check.call, check.stream = call, true
-			socket.writer = &replyWriter{c: c, info: info, format: types.RelayFormatOpenAIResponses, check: check, mode: replyStream, recordAt: -1, socket: socket.out}
+			socket.writer = &replyWriter{c: c, info: info, format: types.RelayFormatOpenAIResponses, check: check, mode: replyStream, recordAt: -1, socket: socket.out, capture: socket.capture}
 		}
 	}
 	if socket.writer == nil && socket.capture == nil {
@@ -96,7 +96,7 @@ func ResponsesSocket(c *gin.Context, info *relaycommon.RelayInfo, send func([]by
 // out sends one event to the client and keeps it for the report.
 func (s *SocketResponse) out(message []byte) {
 	s.send(message)
-	if s.capture != nil {
+	if s.capture != nil && !s.capture.manual.Load() {
 		s.capture.event(message)
 	}
 }
@@ -143,7 +143,7 @@ func (s *SocketResponse) Terminal(message []byte) []byte {
 			message = last
 		}
 	}
-	if s.capture != nil {
+	if s.capture != nil && !s.capture.manual.Load() {
 		s.capture.event(message)
 	}
 	return message
@@ -524,7 +524,7 @@ func (r *Realtime) start(id string) *realtimeResponse {
 		check := newReplyCheck(r.ctx, r.plan, r.reply)
 		check.call, check.stream = r.call, true
 		response.writer = &replyWriter{c: r.c, format: types.RelayFormatOpenAIRealtime, check: check, mode: replyStream, recordAt: -1,
-			socket: func(message []byte) { response.out(r, message) }}
+			capture: response.capture, socket: func(message []byte) { response.out(r, message) }}
 	}
 	r.responses[id] = response
 	return response
@@ -534,7 +534,7 @@ func (r *Realtime) start(id string) *realtimeResponse {
 // report.
 func (response *realtimeResponse) out(r *Realtime, message []byte) {
 	r.toClient(message)
-	if response.capture != nil {
+	if response.capture != nil && !response.capture.manual.Load() {
 		response.capture.event(message)
 	}
 }
@@ -586,7 +586,7 @@ func (r *Realtime) event(response *realtimeResponse, eventType string, message [
 	case w.stopped:
 		// An item as the conversation holds it shows what the client got.
 		if strings.HasPrefix(eventType, "conversation.item.") {
-			response.out(r, w.released(message))
+			w.messageAfterStop(message)
 		}
 	default:
 		w.message(message)
@@ -602,7 +602,7 @@ func (r *Realtime) done(response *realtimeResponse, message []byte, usage *dto.R
 	w := response.writer
 	switch {
 	case w != nil && w.stopped:
-		response.out(r, w.released(message))
+		w.messageAfterStop(message)
 		r.stopping--
 	case w != nil && w.mode != replyPassing:
 		w.message(message)
@@ -611,7 +611,7 @@ func (r *Realtime) done(response *realtimeResponse, message []byte, usage *dto.R
 		}
 		if w.stopped {
 			r.stop(response, false)
-			response.out(r, w.released(message))
+			w.messageAfterStop(message)
 			r.stopping--
 		}
 	default:
@@ -629,7 +629,11 @@ func (r *Realtime) done(response *realtimeResponse, message []byte, usage *dto.R
 // events are dropped until its response.done.
 func (r *Realtime) stop(response *realtimeResponse, cancel bool) {
 	r.stopping++
-	response.out(r, realtimeError(response.stopped(), ""))
+	event := realtimeError(response.stopped(), "")
+	if response.capture != nil && response.capture.manual.Load() {
+		response.capture.event(event)
+	}
+	response.out(r, event)
 	if !cancel {
 		return
 	}
@@ -640,6 +644,12 @@ func (r *Realtime) stop(response *realtimeResponse, cancel bool) {
 	r.cancels = append(r.cancels, id)
 	encoded, _ := common.Marshal(gin.H{"type": "response.cancel", "event_id": id, "response_id": response.id})
 	r.toTarget(encoded)
+}
+
+func (w *replyWriter) messageAfterStop(message []byte) {
+	data := w.released(message)
+	w.deliver(&replyEvent{raw: data, data: data}, data)
+	w.flushRestores()
 }
 
 // released is a Realtime event with the text of each output the check read

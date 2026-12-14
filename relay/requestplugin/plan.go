@@ -16,6 +16,7 @@ import (
 	"github.com/MoeForge/moego/regexp"
 	"github.com/tidwall/gjson"
 	"new-router/common"
+	"new-router/pkg/astrlinkguard"
 	"new-router/pkg/jsplugin"
 	"new-router/pkg/requestpatch"
 	relaycommon "new-router/relay/common"
@@ -99,7 +100,12 @@ type Plan struct {
 	// scopes holds, by instance id, the scopes that must all hold a request
 	// for a plugin scope instance to run: the confirmed one and the one its
 	// plugin declares now.
-	scopes map[string][]*request_plugin_setting.Scope
+	scopes         map[string][]*request_plugin_setting.Scope
+	redactor       *jsplugin.LoadedPlugin
+	restoreMu      sync.RWMutex
+	restoreValues  map[string]placeholderEntry
+	restoreBytes   int
+	omitReportBody bool
 }
 
 // SetChannel records the channel the request settled on, so channel-scoped
@@ -202,6 +208,9 @@ func newPlanOf(instances []request_plugin_setting.Instance) *Plan {
 		}
 		plan.reports = plan.reports || slices.Contains(plugin.TransformHooks(), jsplugin.ReportHook)
 		plan.replies = plan.replies || slices.Contains(plugin.TransformHooks(), jsplugin.ReplyHook)
+		if instance.Plugin == "newrouter-redact" && jsplugin.DefaultRegistry.IsFactory(plugin) {
+			plan.redactor = plugin
+		}
 	}
 	return plan
 }
@@ -337,7 +346,8 @@ type Call struct {
 	// Body is the JSON body of the stage; nil when the host cannot pass one
 	// (not JSON, or sent unchanged): every instance in scope is then
 	// recorded as unchecked and does not run.
-	Body []byte
+	Body         []byte
+	readOnlyBody []byte
 	// Headers are the header.patch effects earlier outbound steps of this
 	// attempt queued.
 	Headers []requestpatch.Effect
@@ -392,6 +402,11 @@ type Outcome struct {
 // Run runs call.Stage on the instances in scope. It stops at the first
 // rejection or failure of an instance whose plugin is not optional.
 func (p *Plan) Run(ctx context.Context, call Call) Outcome {
+	if p.redactor != nil && call.Stage == StageIngress && call.Late {
+		p.clearLatePlaceholders(call.Attempt)
+	}
+	var pending map[string]string
+	var lastRedaction int
 	outcome := Outcome{Body: call.Body, Headers: call.Headers}
 	channelID := call.ChannelID
 	if channelID == 0 && call.Channel != nil {
@@ -423,14 +438,35 @@ func (p *Plan) Run(ctx context.Context, call Call) Outcome {
 		}
 		step := Step{RequestPluginStep: relaycommon.RequestPluginStep{Instance: instance.ID, Name: instance.Name, Plugin: instance.Plugin, Version: plugin.Meta.Version, Stage: call.Stage}}
 		entry := relaycommon.RequestPluginRecord{Plugin: instance.Plugin, Name: pluginName(plugin.Meta), Stage: call.Stage}
-		if outcome.Body == nil {
+		body := outcome.Body
+		if plugin == p.redactor && call.Stage == StageIngress {
+			if call.Late || outcome.Body == nil {
+				p.omitReportBody = true
+			}
+			if body == nil {
+				body = call.readOnlyBody
+				if body == nil {
+					step.Action, entry.Unchecked = "reject", true
+					entry.Rejected = &relaycommon.RequestPluginRejected{Code: "redaction_unchecked"}
+					outcome.Steps = append(outcome.Steps, step)
+					outcome.Record = append(outcome.Record, entry)
+					outcome.Rejected = &Rejection{Instance: instance.ID, Code: entry.Rejected.Code}
+					return outcome
+				}
+			}
+			if pending == nil {
+				pending = make(map[string]string)
+			}
+			lastRedaction = len(outcome.Steps)
+		}
+		if body == nil {
 			step.Action, entry.Unchecked = "unchecked", true
 			outcome.Steps = append(outcome.Steps, step)
 			outcome.Record = append(outcome.Record, entry)
 			continue
 		}
 		started := time.Now()
-		next, class, err := p.runInstance(ctx, call, instance, plugin, outcome.Body, outcome.Headers)
+		next, class, err := p.runInstance(ctx, call, instance, plugin, body, outcome.Headers, pending)
 		step.DurationMS = time.Since(started).Milliseconds()
 		for _, finding := range next.findings {
 			step.Findings = append(step.Findings, relaycommon.RequestPluginFinding{Rule: finding.Rule, Category: finding.Category, Count: finding.Count})
@@ -466,10 +502,19 @@ func (p *Plan) Run(ctx context.Context, call Call) Outcome {
 		if recorded(next.record) {
 			outcome.Record = append(outcome.Record, next.record)
 		}
-		outcome.Body = next.body
+		if outcome.Body != nil {
+			outcome.Body = next.body
+		}
 		outcome.Headers = append(outcome.Headers, next.headers...)
 		if next.reasoning != nil {
 			outcome.Reasoning = next.reasoning
+		}
+	}
+	if len(pending) > 0 {
+		if err := p.commitPlaceholders(pending, call); err != nil {
+			step := &outcome.Steps[lastRedaction]
+			step.Action, step.Error, step.Detail = "fail", errorGuard, errorGuard+": "+err.Error()
+			outcome.Failed = &Failure{Instance: step.Instance, Class: errorGuard, Detail: step.Detail}
 		}
 	}
 	return outcome
@@ -489,7 +534,7 @@ type change struct {
 
 // runInstance calls one instance on body and checks its effects. The error
 // class names the failure for the audit.
-func (p *Plan) runInstance(ctx context.Context, call Call, instance *request_plugin_setting.Instance, plugin *jsplugin.LoadedPlugin, body []byte, headers []requestpatch.Effect) (change, string, error) {
+func (p *Plan) runInstance(ctx context.Context, call Call, instance *request_plugin_setting.Instance, plugin *jsplugin.LoadedPlugin, body []byte, headers []requestpatch.Effect, pending map[string]string) (change, string, error) {
 	view, media := body, []inlineMedia(nil)
 	if call.form == nil {
 		view, media = scanMedia(body)
@@ -511,7 +556,8 @@ func (p *Plan) runInstance(ctx context.Context, call Call, instance *request_plu
 		hookCtx = jsplugin.WithFetcher(ctx, service.RequestPluginFetcher(plugin, instance.Config))
 	}
 	attachments := newCallMedia(&p.media, view, media, call.form)
-	result, err := plugin.CallTransform(hookCtx, jsplugin.TransformContext{
+	privacyPlugin := plugin == p.redactor
+	transformContext := jsplugin.TransformContext{
 		Stage:         call.Stage,
 		Format:        call.Format,
 		Path:          call.Path,
@@ -531,7 +577,26 @@ func (p *Plan) runInstance(ctx context.Context, call Call, instance *request_plu
 		SharedConfig: plugin.SharedConfigFor(request_plugin_setting.GetSharedConfig(instance.Plugin)),
 		Client:       call.Client,
 		Media:        attachments,
-	}, request)
+	}
+	if privacyPlugin && call.Stage == StageIngress {
+		guardCtx, cancel := context.WithTimeout(hookCtx, jsplugin.DefaultCallTimeout)
+		defer cancel()
+		hookCtx = guardCtx
+		transformContext.Placeholder = func(kind, value string) (string, error) {
+			return p.placeholder(kind, value, call, instance.ID, pending)
+		}
+		transformContext.AstrLinkGuard = func(text string) ([]jsplugin.GuardSpan, error) {
+			spans, err := astrlinkguard.Find(guardCtx, text)
+			if errors.Is(err, astrlinkguard.ErrNotInstalled) {
+				return nil, nil
+			}
+			if err != nil {
+				return nil, err
+			}
+			return guardUTF16(text, spans), nil
+		}
+	}
+	result, err := plugin.CallTransform(hookCtx, transformContext, request)
 	if err != nil {
 		class := jsplugin.TransformErrorFailed
 		var transformErr *jsplugin.TransformError
@@ -545,7 +610,9 @@ func (p *Plan) runInstance(ctx context.Context, call Call, instance *request_plu
 	for _, finding := range result.Findings {
 		next.record.Findings = append(next.record.Findings, relaycommon.RequestPluginCount{Category: finding.Category, Count: finding.Count})
 	}
-	next.record.Attachments, next.record.MoreAttachments = attachments.record()
+	if !privacyPlugin {
+		next.record.Attachments, next.record.MoreAttachments = attachments.record()
+	}
 	if len(result.Notice) > 0 {
 		next.record.Notice = maps.Clone(result.Notice)
 	}
@@ -563,6 +630,11 @@ func (p *Plan) runInstance(ctx context.Context, call Call, instance *request_plu
 	}
 	if err != nil {
 		return change{}, errorInvalidEffect, err
+	}
+	if privacyPlugin && call.Body == nil && len(effects) != 0 {
+		next.reject = &jsplugin.TransformResult{Action: "reject", Code: "redaction_read_only"}
+		next.record.Notice = nil
+		return next, "", nil
 	}
 	next.effects = len(effects)
 	// mediaOps are the json.patch operations of media.reencode and
@@ -637,6 +709,9 @@ func (p *Plan) runInstance(ctx context.Context, call Call, instance *request_plu
 		}
 	}
 	if refused {
+		if privacyPlugin {
+			return change{}, errorGuard, errors.New("cannot replace sensitive attachment text")
+		}
 		next.record.Attachments, next.record.MoreAttachments = attachments.record()
 	}
 	// Media effects apply first: they address media by the paths the plugin
@@ -672,6 +747,9 @@ func (p *Plan) runInstance(ctx context.Context, call Call, instance *request_plu
 		if err = relaycommon.SameBillingFields(body, next.body); err != nil {
 			return change{}, errorGuard, err
 		}
+	}
+	if privacyPlugin {
+		return next, "", nil
 	}
 	next.record.Changes, next.record.MoreChanges = describeChanges(effects, body, next.body)
 	next.record.Headers = describeHeaders(next.headers)

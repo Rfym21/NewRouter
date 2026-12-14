@@ -100,7 +100,7 @@ func Reply(c *gin.Context, format types.RelayFormat, info *relaycommon.RelayInfo
 	// the context so a channel-scoped reply instance joins the scope.
 	channelID := common.GetContextKeyInt(c, constant.ContextKeyChannelId)
 	instances := plan.scopeForChannel(StageReply, group, info.OriginModelName, channelType, setting.RequestPlugins, channelID)
-	if len(instances) == 0 {
+	if len(instances) == 0 && !plan.hasPlaceholders(info.RetryIndex) {
 		return func() {}
 	}
 	parent := c.Request.Context()
@@ -111,6 +111,7 @@ func Reply(c *gin.Context, format types.RelayFormat, info *relaycommon.RelayInfo
 		info:           info,
 		format:         format,
 		check:          newReplyCheck(ctx, plan, instances),
+		capture:        plan.response,
 		parent:         parent,
 		cancel:         cancel,
 		recordAt:       -1,
@@ -201,6 +202,7 @@ type replyStop struct {
 // instance reads what the previous one released.
 type replyCheck struct {
 	ctx     context.Context
+	plan    *Plan
 	call    Call
 	stream  bool
 	targets []*replyTarget
@@ -212,7 +214,7 @@ type replyCheck struct {
 }
 
 func newReplyCheck(ctx context.Context, plan *Plan, instances []*request_plugin_setting.Instance) *replyCheck {
-	check := &replyCheck{ctx: ctx, outputs: map[int]*replyOutput{}, parts: map[[2]int]int{}}
+	check := &replyCheck{ctx: ctx, plan: plan, outputs: map[int]*replyOutput{}, parts: map[[2]int]int{}}
 	for _, instance := range instances {
 		check.targets = append(check.targets, &replyTarget{instance: instance, plugin: plan.plugins[instance.Plugin]})
 	}
@@ -797,7 +799,9 @@ type replyWriter struct {
 	stepAt   int
 	// chunk is the last Chat Completions chunk, for the chunks the host
 	// writes.
-	chunk gjson.Result
+	chunk   gjson.Result
+	capture *responseCapture
+	restore *streamRestorer
 }
 
 // replyEvent is a stream event waiting for its text.
@@ -915,6 +919,9 @@ func (w *replyWriter) decide() {
 	case mediaType == "text/event-stream":
 		w.mode = replyStream
 		w.check.stream = true
+		if w.restoring() {
+			header.Del("Content-Length")
+		}
 	case mediaType == "application/json" || strings.HasSuffix(mediaType, "+json"):
 		w.mode = replyWhole
 		return
@@ -956,6 +963,12 @@ func (w *replyWriter) finishWhole() {
 		w.ResponseWriter.WriteHeader(apiErr.StatusCode)
 		_, _ = w.ResponseWriter.Write(encoded)
 		return
+	}
+	if w.restoring() {
+		if w.capture != nil {
+			w.capture.keep(answer)
+		}
+		answer = w.restore.whole(w.format, answer)
 	}
 	if w.ResponseWriter.Header().Get("Content-Length") != "" {
 		w.ResponseWriter.Header().Set("Content-Length", strconv.Itoa(len(answer)))
@@ -1018,7 +1031,7 @@ func (w *replyWriter) events() {
 
 // event takes one stream event: its text goes to the instances, and the event
 // waits in order until they released it.
-func (w *replyWriter) event(block []byte) {
+func parseReplyEvent(block []byte) *replyEvent {
 	event := &replyEvent{raw: block}
 	var data []string
 	for line := range strings.SplitSeq(strings.TrimRight(string(block), "\r\n"), "\n") {
@@ -1036,22 +1049,32 @@ func (w *replyWriter) event(block []byte) {
 		}
 		event.lines = append(event.lines, line)
 	}
+	if data != nil {
+		event.data = []byte(strings.Join(data, "\n"))
+	}
+	return event
+}
+
+func (w *replyWriter) event(block []byte) {
+	event := parseReplyEvent(block)
 	// A comment or a ping carries nothing to keep in order. An empty line in
 	// lines stands for the data lines.
-	if data == nil && !slices.ContainsFunc(event.lines, func(line string) bool { return !strings.HasPrefix(line, ":") }) {
-		w.out(block)
+	if event.data == nil && !slices.ContainsFunc(event.lines, func(line string) bool { return !strings.HasPrefix(line, ":") }) {
+		w.ping(block)
 		return
 	}
-	payload := strings.Join(data, "\n")
-	endAll := payload == "[DONE]"
+	if w.check.passed() && !w.check.masked() && w.restoring() {
+		w.deliver(event, event.data)
+		return
+	}
+	endAll := string(event.data) == "[DONE]"
 	var ends []*replyOutput
-	if !endAll && gjson.Valid(payload) {
-		parsed := gjson.Parse(payload)
+	if !endAll && gjson.ValidBytes(event.data) {
+		parsed := gjson.ParseBytes(event.data)
 		if w.format == types.RelayFormatClaude && parsed.Get("type").Str == "ping" {
-			w.out(block)
+			w.ping(block)
 			return
 		}
-		event.data = []byte(payload)
 		event.fields, event.full, ends, endAll = w.eventFields(parsed)
 	}
 	w.take(event, ends, endAll)
@@ -1061,6 +1084,13 @@ func (w *replyWriter) event(block []byte) {
 // session already decoded.
 func (w *replyWriter) message(payload []byte) {
 	event := &replyEvent{raw: payload, lines: []string{""}, data: payload}
+	if w.check.passed() && !w.check.masked() && w.restoring() {
+		if w.format == types.RelayFormatOpenAIRealtime {
+			w.check.realtimeFields(gjson.ParseBytes(payload))
+		}
+		w.deliver(event, payload)
+		return
+	}
 	var ends []*replyOutput
 	var endAll bool
 	event.fields, event.full, ends, endAll = w.eventFields(gjson.ParseBytes(payload))
@@ -1122,7 +1152,12 @@ func (w *replyWriter) take(event *replyEvent, ends []*replyOutput, endAll bool) 
 	w.queue = append(w.queue, event)
 	w.drain(false)
 	if w.check.passed() && !w.check.masked() {
-		w.passThrough()
+		if w.restoring() {
+			w.drain(true)
+			w.releaseOut()
+		} else {
+			w.passThrough()
+		}
 	}
 	w.sync()
 }
@@ -1199,7 +1234,7 @@ func (w *replyWriter) eventFields(data gjson.Result) (fields, full []replyField,
 			}
 		case "response.output_item.done":
 			full = append(full, responsesItemFields(r, data.Get("item"), int(data.Get("output_index").Int()), "item")...)
-		case "response.completed", "response.incomplete", "response.failed", "response.done":
+		case "response.completed", "response.incomplete", "response.failed", "response.done", "response.cancelled", "response.canceled":
 			for i, item := range data.Get("response.output").Array() {
 				full = append(full, responsesItemFields(r, item, i, fmt.Sprintf("response.output.%d", i))...)
 			}
@@ -1403,13 +1438,15 @@ func (w *replyWriter) emit(event *replyEvent) {
 			}
 		}
 	}
+	w.deliver(event, data)
+}
+
+func (event *replyEvent) render(data []byte, socket bool) []byte {
 	if bytes.Equal(data, event.data) {
-		w.out(event.raw)
-		return
+		return event.raw
 	}
-	if w.socket != nil {
-		w.out(data)
-		return
+	if socket {
+		return data
 	}
 	var block strings.Builder
 	for _, line := range event.lines {
@@ -1422,7 +1459,7 @@ func (w *replyWriter) emit(event *replyEvent) {
 		block.WriteByte('\n')
 	}
 	block.WriteByte('\n')
-	w.out([]byte(block.String()))
+	return []byte(block.String())
 }
 
 // releaseOut writes the released text that no event carried in delta events
@@ -1434,7 +1471,15 @@ func (w *replyWriter) releaseOut() {
 			continue
 		}
 		if output.deltas {
-			w.out(w.deltaEvent(output, output.out))
+			raw := w.deltaEvent(output, output.out)
+			if !w.restoring() {
+				w.out(raw)
+			} else if w.socket != nil {
+				w.deliver(&replyEvent{raw: raw, data: raw}, raw)
+			} else {
+				event := parseReplyEvent(raw)
+				w.deliver(event, event.data)
+			}
 		}
 		output.released.WriteString(output.out)
 		output.out = ""
@@ -1477,6 +1522,7 @@ func (w *replyWriter) deltaEvent(output *replyOutput, text string) []byte {
 // context makes the handler end and settle as for a client that went away
 // right after the error. On a WebSocket the session does both.
 func (w *replyWriter) stopStream() {
+	w.flushRestores()
 	w.stopped, w.queue, w.buffer = true, nil, nil
 	if w.socket != nil {
 		// The session ends the response and sends the error.
@@ -1485,6 +1531,9 @@ func (w *replyWriter) stopStream() {
 	}
 	apiErr := w.stopError()
 	encoded, _ := common.Marshal(replyErrorBody(w.c, w.format, apiErr))
+	if w.capture != nil {
+		w.capture.manual.Store(false)
+	}
 	if w.format == types.RelayFormatClaude {
 		_, _ = w.ResponseWriter.Write([]byte("event: error\ndata: " + string(encoded) + "\n\n"))
 	} else {
@@ -1511,6 +1560,14 @@ func (w *replyWriter) sync() {
 // endStream ends the outputs of a stream: the instances read the rest of the
 // text, and every event waiting goes out.
 func (w *replyWriter) endStream() {
+	if len(w.buffer) > 0 && w.restoring() {
+		block := w.buffer
+		w.buffer = nil
+		w.event(block)
+		if w.stopped {
+			return
+		}
+	}
 	var batch []*replyOutput
 	for _, index := range w.check.order {
 		output := w.check.outputs[index]
@@ -1524,6 +1581,10 @@ func (w *replyWriter) endStream() {
 		return
 	}
 	w.drain(true)
+	if w.restore != nil {
+		w.releaseOut()
+	}
+	w.flushRestores()
 	if len(w.buffer) > 0 {
 		w.out(w.buffer)
 		w.buffer = nil

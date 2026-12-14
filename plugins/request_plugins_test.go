@@ -976,7 +976,7 @@ func TestAutoReasoningDefaultRules(t *testing.T) {
 }
 
 func TestBuiltInRequestPluginSamples(t *testing.T) {
-	for _, key := range []string{"auto-reasoning", "content-moderation", "image-compress", "param-override", "request-filter", "request-redact"} {
+	for _, key := range []string{"auto-reasoning", "content-moderation", "image-compress", "newrouter-redact", "param-override", "request-filter", "request-redact"} {
 		t.Run(key, func(t *testing.T) {
 			plugin, found := jsplugin.DefaultRegistry.Generation().Get(key)
 			require.True(t, found)

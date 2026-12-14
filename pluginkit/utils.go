@@ -107,6 +107,50 @@ func injectGlobals(runtime *moejs.Runtime, identity func() string, now func() ti
 			}
 			return call.keywords(r, moejs.Arg(args, 0), moejs.Arg(args, 1), moejs.Arg(args, 2))
 		}),
+		"placeholder": runtime.Function("placeholder", 2, func(r *moejs.Realm, _ moejs.Value, args []moejs.Value) (moejs.Value, error) {
+			call := currentCall()
+			if call == nil || call.hook != "ingress" || call.transform == nil || call.transform.Stage != "ingress" || call.transform.Placeholder == nil {
+				return moejs.Undefined(), fmt.Errorf("utils.placeholder is not available in this hook")
+			}
+			kind, err := stringValue(r, moejs.Arg(args, 0))
+			if err != nil {
+				return moejs.Undefined(), err
+			}
+			value, err := stringValue(r, moejs.Arg(args, 1))
+			if err != nil {
+				return moejs.Undefined(), err
+			}
+			marker, err := call.transform.Placeholder(kind, value)
+			if err != nil {
+				return moejs.Undefined(), err
+			}
+			return moejs.String(marker), nil
+		}),
+		"astrlinkGuard": runtime.Function("astrlinkGuard", 1, func(r *moejs.Realm, _ moejs.Value, args []moejs.Value) (moejs.Value, error) {
+			call := currentCall()
+			if call == nil || call.hook != "ingress" || call.transform == nil || call.transform.Stage != "ingress" {
+				return moejs.Undefined(), fmt.Errorf("utils.astrlinkGuard is available in ingress only")
+			}
+			if call.transform.AstrLinkGuard == nil {
+				return moejs.Null(), nil
+			}
+			text, err := stringValue(r, moejs.Arg(args, 0))
+			if err != nil {
+				return moejs.Undefined(), err
+			}
+			spans, err := call.transform.AstrLinkGuard(text)
+			if err != nil {
+				return moejs.Undefined(), err
+			}
+			if spans == nil {
+				return moejs.Null(), nil
+			}
+			items := make([]map[string]any, len(spans))
+			for index, span := range spans {
+				items[index] = map[string]any{"start": span.Start, "end": span.End, "label": span.Label, "score": span.Score}
+			}
+			return r.FromGo(items)
+		}),
 		"hasCapability": runtime.Function("hasCapability", 1, func(r *moejs.Realm, _ moejs.Value, args []moejs.Value) (moejs.Value, error) {
 			name, err := stringValue(r, moejs.Arg(args, 0))
 			if err != nil {

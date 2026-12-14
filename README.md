@@ -4,11 +4,11 @@ https://github.com/Rfym21/WorkSpace/tree/main/Projects/NewRouter (Current)
 
 https://github.com/QuantumNous/new-api (Upstream)
 
-当前同步基准为官方 `main` 的 `eb34206a16231ab7ba2ad86c1f9390fd446b0ead`，同步日期 2026-12-13，New Router 版本 `2.1.14`。
+当前同步基准为官方 `main` 的 `eb34206a16231ab7ba2ad86c1f9390fd446b0ead`，同步日期 2026-12-13，New Router 版本 `2.1.15`。
 
 最初基于 Commit(`4e570389dd433a717373ce9c9b822b59f5ed3d5d`) 二次开发。
 
-**脱敏升级提示**　自研 Go 可逆脱敏引擎已移除。升级前请在「请求处理」(`/request-processing`) 中按需配置并启用官方「请求脱敏」插件 `request-redact`，确认覆盖所需渠道和模型。原来的全局开关、渠道设置和规则将失效，不会自动迁移或开启插件。插件使用固定文本替换，无法还原原文或旧会话中的假值。
+**脱敏升级提示**　旧版自研 Go 脱敏引擎已移除。请在「请求处理」(`/request-processing`) 中添加实例。官方「请求脱敏」`request-redact` 使用固定文本替换。需要在回复中还原原文时，选择 [NewRouter 可逆脱敏](docs/newrouter-redact.md) `newrouter-redact`，默认在本地运行 AstrLink Guard 和规则。原有开关和规则不会自动迁移，两个插件均需按需启用。建议避免在同一范围重复启用。
 
 本次同步覆盖 `04dfcbb` 到 `eb34206` 的 32 个官方提交。[官方差异](https://github.com/QuantumNous/new-api/compare/04dfcbb7128982d78b63a2ecb15f6d20c7305f44...eb34206a16231ab7ba2ad86c1f9390fd446b0ead)
 

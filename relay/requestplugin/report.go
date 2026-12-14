@@ -49,6 +49,7 @@ const (
 type responseCapture struct {
 	gin.ResponseWriter
 	socket  bool
+	manual  atomic.Bool
 	mu      sync.Mutex
 	kept    []byte
 	written int64
@@ -77,21 +78,29 @@ func (w *responseCapture) event(message []byte) {
 	w.kept = append(w.kept, "\n\n"...)
 }
 
+func (w *responseCapture) keep(data []byte) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.written += int64(len(data))
+	w.kept = append(w.kept, data[:min(len(data), maxReportResponseBytes-len(w.kept))]...)
+}
+
 func (w *responseCapture) Write(data []byte) (int, error) {
 	n, err := w.ResponseWriter.Write(data)
-	w.mu.Lock()
-	w.written += int64(n)
-	w.kept = append(w.kept, data[:min(n, maxReportResponseBytes-len(w.kept))]...)
-	w.mu.Unlock()
+	if !w.manual.Load() {
+		w.keep(data[:n])
+	}
 	return n, err
 }
 
 func (w *responseCapture) WriteString(text string) (int, error) {
 	n, err := w.ResponseWriter.WriteString(text)
-	w.mu.Lock()
-	w.written += int64(n)
-	w.kept = append(w.kept, text[:min(n, maxReportResponseBytes-len(w.kept))]...)
-	w.mu.Unlock()
+	if !w.manual.Load() {
+		w.mu.Lock()
+		w.written += int64(n)
+		w.kept = append(w.kept, text[:min(n, maxReportResponseBytes-len(w.kept))]...)
+		w.mu.Unlock()
+	}
 	return n, err
 }
 
@@ -251,7 +260,7 @@ func Report(c *gin.Context, format types.RelayFormat, info *relaycommon.RelayInf
 	kept, written := plan.response.kept[:len(plan.response.kept):len(plan.response.kept)], plan.response.written
 	plan.response.mu.Unlock()
 	var storage common.BodyStorage
-	if jsonRequest(c) {
+	if !plan.omitReportBody && (plan.redactor == nil || apiErr == nil) && jsonRequest(c) {
 		storage, _ = common.GetBodyStorage(c)
 	}
 	size := int64(len(kept))

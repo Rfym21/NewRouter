@@ -138,6 +138,17 @@ func (r *Registry) GetIgnoringMasterSwitch(key string) (*LoadedPlugin, bool) {
 	return plugin, ok
 }
 
+// IsFactory reports whether plugin is the exact built-in implementation in
+// this registry, rather than an upload or override with the same key.
+func (r *Registry) IsFactory(plugin *LoadedPlugin) bool {
+	if plugin == nil {
+		return false
+	}
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return r.factory[plugin.Meta.Key] == plugin
+}
+
 func (r *Registry) PluginsByChannelType(channelType int) []*LoadedPlugin {
 	return r.Generation().PluginsByChannelType(channelType)
 }

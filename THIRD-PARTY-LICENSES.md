@@ -26,6 +26,7 @@ Transitive dependencies should be audited before a final external release.
 | backend  | production  | Go        | `github.com/aws/smithy-go`                              | `v1.24.2`                            | Apache-2.0              |
 | backend  | production  | Go        | `github.com/bytedance/gopkg`                            | `v0.1.3`                             | Apache-2.0              |
 | backend  | production  | Go        | `github.com/casbin/casbin/v2`                           | `v2.135.0`                           | Apache-2.0              |
+| backend  | production  | Go        | `github.com/clipperhouse/uax29/v2`                      | `v2.5.0`                             | MIT                     |
 | backend  | production  | Go        | `github.com/coreos/go-oidc/v3`                          | `v3.21.0`                            | Apache-2.0              |
 | backend  | production  | Go        | `github.com/expr-lang/expr`                             | `v1.17.8`                            | MIT                     |
 | backend  | production  | Go        | `github.com/fxamacker/cbor/v2`                          | `v2.9.0`                             | MIT                     |
@@ -162,6 +163,34 @@ Transitive dependencies should be audited before a final external release.
 | electron | development | npm       | `cross-env`                                             | `7.0.3`                              | MIT                     |
 | electron | development | npm       | `electron`                                              | `41.10.6`                            | MIT                     |
 | electron | development | npm       | `electron-builder`                                      | `26.15.3`                            | MIT                     |
+
+## AstrLink Guard attribution
+
+The CPU inference code in `pkg/astrlinkguard/internal/guard` is adapted from
+`github.com/yetone/magpie/internal/pii/guard` at commit
+`05f6fd423bc5bb6f1f957a3728f29c34f7ccab53`.
+Copyright (c) 2026 yetone. Licensed under MIT, reproduced below and in
+`pkg/astrlinkguard/LICENSE`.
+
+The tokenizer uses `github.com/clipperhouse/uax29/v2` v2.5.0,
+Copyright (c) 2020 Matt Sherman, and its dependency
+`github.com/clipperhouse/stringish` v0.1.1,
+Copyright (c) 2025 Matt Sherman. Both are licensed under MIT.
+
+The bundled int8 classification model and tokenizer come from
+[QuantumNous/AstrLink Guard](https://huggingface.co/QuantumNous/astrlink-guard/tree/7216b6a3b897ef903d4b1ba367ae6fb95b0fa5e4/int8)
+under Apache-2.0. The original files are unmodified. The revision and SHA-256
+digests are pinned in `pkg/astrlinkguard/guard.go` and `scripts/install-astrlink-guard.sh`.
+The base model `microsoft/Multilingual-MiniLM-L12-H384` is MIT-licensed,
+Copyright (c) Microsoft Corporation. The model distribution includes the
+Apache-2.0 and MiniLM license texts next to the weights.
+
+AstrLink Guard contains modified data derived from NVIDIA Nemotron-PII
+([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)) and
+google/eng-practices ([CC BY 3.0](https://creativecommons.org/licenses/by/3.0/)).
+It also contains data derived from Django (BSD-3-Clause). The Django project
+and its contributors do not endorse this model. See the [model authors' notices
+and data sources](https://huggingface.co/QuantumNous/astrlink-guard/tree/7216b6a3b897ef903d4b1ba367ae6fb95b0fa5e4/licenses).
 
 ## License Texts
 

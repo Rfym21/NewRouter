@@ -89,7 +89,7 @@ func TaskReport(c *gin.Context, info *relaycommon.RelayInfo) *model.TaskRequestP
 	if call.Token != nil {
 		stored.TokenName = call.Token.Name
 	}
-	if !jsonRequest(c) {
+	if plan.omitReportBody || !jsonRequest(c) {
 		return stored
 	}
 	storage, err := common.GetBodyStorage(c)

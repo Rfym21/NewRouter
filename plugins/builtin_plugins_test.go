@@ -22,6 +22,7 @@ var requestPluginHooks = map[string][]string{
 	"codex-simulation":       {"outbound"},
 	"content-moderation":     {"ingress", "reply"},
 	"image-compress":         {"outbound"},
+	"newrouter-redact":       {"ingress", "egress", "reply"},
 	"param-override":         {"outbound"},
 	"request-filter":         {"ingress", "egress", "reply"},
 	"request-redact":         {"ingress", "egress", "reply"},

@@ -192,8 +192,21 @@ type TransformContext struct {
 	// Media gives the hook's utils the request's attachments; nil when the
 	// stage offers none.
 	Media MediaSource `json:"-"`
+	// Placeholder and AstrLinkGuard are host-provided capabilities for the
+	// NewRouter built-in privacy plugin. They are never serialized into ctx.
+	Placeholder   func(kind, value string) (string, error) `json:"-"`
+	AstrLinkGuard func(text string) ([]GuardSpan, error)   `json:"-"`
 	// keywordFields are the plugin's keywords format properties.
 	keywordFields []string
+}
+
+// GuardSpan is a UTF-16 range returned to JavaScript by the local AstrLink
+// Guard host utility.
+type GuardSpan struct {
+	Start int     `json:"start"`
+	End   int     `json:"end"`
+	Label string  `json:"label"`
+	Score float64 `json:"score"`
 }
 
 type TransformMedia struct {

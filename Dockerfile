@@ -10,12 +10,15 @@ RUN DISABLE_ESLINT_PLUGIN='true' VITE_REACT_APP_VERSION=$(cat /build/VERSION) bu
 FROM --platform=$BUILDPLATFORM golang:1.26.12-alpine@sha256:d8fb4fff81351d1107e8cf6e1e542e556dcb78bb55e70631c65813e4a4e685dd AS builder2
 ENV GO111MODULE=on CGO_ENABLED=0 GOWORK=off
 
+WORKDIR /build
+RUN apk add --no-cache bash ca-certificates coreutils curl
+COPY scripts/install-astrlink-guard.sh ./scripts/
+RUN scripts/install-astrlink-guard.sh --download
+
 ARG TARGETOS
 ARG TARGETARCH
 ENV GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH:-amd64}
 ENV GOEXPERIMENT=greenteagc
-
-WORKDIR /build
 
 ADD go.mod go.sum ./
 # pluginkit, relaykit and tokenkit are local submodules referenced via replace; their
@@ -36,6 +39,8 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/* \
     && update-ca-certificates
 
+ENV ASTRLINK_GUARD_DIR=/opt/new-router/astrlink-guard
+COPY --from=builder2 /build/data/astrlink-guard/ ${ASTRLINK_GUARD_DIR}/
 COPY --from=builder2 /build/new-router /
 COPY LICENSE NOTICE THIRD-PARTY-LICENSES.md /licenses/
 EXPOSE 3000

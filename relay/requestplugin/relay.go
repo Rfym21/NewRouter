@@ -409,12 +409,15 @@ func PassThrough(c *gin.Context, info *relaycommon.RelayInfo, storage common.Bod
 		return nil
 	}
 	call := attemptCall(c, info)
+	if storage != nil && jsonRequest(c) && len(plan.scope(StageEgress, call.Group, call.Model, call.channelType(), call.Bound)) > 0 {
+		if body, err := storage.Bytes(); err == nil && gjson.ValidBytes(body) {
+			call.readOnlyBody = body
+		}
+	}
 	for _, attempt := range attemptStages {
 		call.Stage, call.Late = attempt.stage, attempt.late
-		if attempt.stage == StageEgress && storage != nil && jsonRequest(c) && len(plan.scope(StageEgress, call.Group, call.Model, call.channelType(), call.Bound)) > 0 {
-			if body, err := storage.Bytes(); err == nil && gjson.ValidBytes(body) {
-				call.Body = body
-			}
+		if attempt.stage == StageEgress {
+			call.Body = call.readOnlyBody
 		}
 		outcome := plan.Run(c.Request.Context(), call)
 		info.RequestPluginSteps = append(info.RequestPluginSteps, auditSteps(outcome)...)
@@ -762,6 +765,10 @@ func dryRunReply(ctx context.Context, plan *Plan, call Call, text string, result
 	case stop == nil:
 		if output := check.outputs[0]; output != nil {
 			reply.Text = output.released.String()
+			if plan.hasPlaceholders(call.Attempt) {
+				restore := replyRestorer{plan: plan, attempt: call.Attempt}
+				reply.Text = restore.text(reply.Text, false)
+			}
 		}
 	case stop.failed:
 		reply.Text = stop.text[0]

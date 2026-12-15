@@ -4,13 +4,19 @@ https://github.com/Rfym21/WorkSpace/tree/main/Projects/NewRouter (Current)
 
 https://github.com/QuantumNous/new-api (Upstream)
 
-当前同步基准为官方 `main` 的 `eb34206a16231ab7ba2ad86c1f9390fd446b0ead`，同步日期 2026-12-13，New Router 版本 `2.1.16`。
+当前同步基准为官方 `main` 的 `65e80c796ab47c42e0e37a27fddf6bf21c6f6b11`，同步日期 2026-12-15，New Router 版本 `2.1.17`。
 
 最初基于 Commit(`4e570389dd433a717373ce9c9b822b59f5ed3d5d`) 二次开发。
 
 **脱敏升级提示**　旧版自研 Go 脱敏引擎已移除，原有开关和规则不会自动迁移。请在「请求处理」(`/request-processing`) 中按需添加实例，避免在同一范围重复启用。官方「请求脱敏」`request-redact` 使用固定文本替换。[Magpie 双向可逆脱敏](docs/newrouter-redact.md) `newrouter-redact` 默认使用本地 AstrLink Guard 和规则，支持回复与工具参数还原。跨轮记忆、保持密钥格式和 PP-OCRv6 图片脱敏需单独开启，图片可选绘制标记供文字回复还原，原始像素无法恢复。超级管理员可在同一页面查看「脱敏统计」。
 
-本次同步覆盖 `04dfcbb` 到 `eb34206` 的 32 个官方提交。[官方差异](https://github.com/QuantumNous/new-api/compare/04dfcbb7128982d78b63a2ecb15f6d20c7305f44...eb34206a16231ab7ba2ad86c1f9390fd446b0ead)
+本次同步覆盖 `eb34206` 到 `65e80c7` 的 7 个官方提交。[官方差异](https://github.com/QuantumNous/new-api/compare/eb34206a16231ab7ba2ad86c1f9390fd446b0ead...65e80c796ab47c42e0e37a27fddf6bf21c6f6b11)
+
+- 渠道可开启「无输出失败不扣费」，用量日志会标记无输出失败。Claude 和 AWS Bedrock 按实际送达客户端的流式内容判断重试与计费。
+- 个人用量统计按登录用户 ID 查询，支持客户端筛选和每分钟额度统计。API 响应和诊断日志中的网络错误信息会进一步脱敏。
+- 注册验证与密码重置邮件遵循站点开关，发送请求统一返回提示，避免泄露邮箱注册状态。API 密钥列表支持一键导入 AstrLink。
+
+2026-12-13 同步覆盖 `04dfcbb` 到 `eb34206` 的 32 个官方提交。[官方差异](https://github.com/QuantumNous/new-api/compare/04dfcbb7128982d78b63a2ecb15f6d20c7305f44...eb34206a16231ab7ba2ad86c1f9390fd446b0ead)
 
 - Stripe 充值和订阅按服务端创建的 Checkout Session 匹配订单。升级前请核对待付款和延迟到账订单。旧版只保存 `ref_` 或 `sub_ref_` 订单号，跨版本到账须在 Stripe 按事件 ID 核对用户、金额和支付状态后人工处理，避免重复入账。
 - 订阅最终补扣以套餐剩余额度为上限，超出部分记入日志。失败任务只退预扣，低余额提醒按结算后余额去重。轮询未完成任务使用状态索引。

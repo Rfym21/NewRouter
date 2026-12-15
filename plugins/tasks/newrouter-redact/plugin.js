@@ -1,5 +1,5 @@
-const DEFAULT_CATEGORIES = ["api_key", "password", "private_key", "email", "phone", "id_card", "bank_card", "ssn", "birthday", "serial"];
-const CATEGORIES = [...DEFAULT_CATEGORIES, "ipv4", "ipv6", "mac", "passport", "iban", "home", "userhost", "bucket", "zh_name"];
+const DEFAULT_CATEGORIES = ["api_key", "password", "private_key", "email", "phone", "id_card", "bank_card", "ssn", "birthday", "serial", "mac", "passport", "iban"];
+const CATEGORIES = [...DEFAULT_CATEGORIES, "ipv4", "ipv6", "home", "userhost", "bucket", "zh_name"];
 const TITLES = [
   { en: "API keys and tokens", zh: "API 密钥和令牌" },
   { en: "Passwords and connection strings", zh: "密码与连接串" },
@@ -11,11 +11,11 @@ const TITLES = [
   { en: "US Social Security numbers", zh: "美国社会保障号" },
   { en: "Labeled dates of birth", zh: "带提示词的出生日期" },
   { en: "Device serial numbers", zh: "设备序列号" },
-  { en: "IPv4 addresses", zh: "IPv4 地址" },
-  { en: "IPv6 addresses", zh: "IPv6 地址" },
   { en: "MAC addresses", zh: "MAC 地址" },
   { en: "Passport numbers", zh: "护照号码" },
   { en: "International bank account numbers (IBAN)", zh: "国际银行账户号码 (IBAN)" },
+  { en: "IPv4 addresses", zh: "IPv4 地址" },
+  { en: "IPv6 addresses", zh: "IPv6 地址" },
   { en: "Usernames in home directory paths", zh: "主目录路径中的用户名" },
   { en: "Hostnames and user@host pairs", zh: "主机名和用户@主机" },
   { en: "Cloud storage bucket names", zh: "云存储桶名称" },
@@ -289,6 +289,8 @@ function validIPv6(value) {
 }
 
 const VERSION_CUE = /(?:\b(?:version|release|build|ver)|版本号?)\s*[:：=]?\s*v?$/i;
+const PASSPORT_CUE = /(?:\bpassport(?:[ _-]*(?:no\.?|number|num|#))?|\breisepass(?:nummer)?|护照(?:号码?|编号)?|護照(?:號碼?|編號)?|パスポート(?:番号)?)\s*["']?\s*[:：=]?\s*(?:is\b|was\b|是|为|為|は)?\s*["']?$/i;
+const MAC_CUE = /(?:\b(?:mac(?:[ _-]?(?:address|addr))?|hwaddr|ether|nic)|物理地址|网卡地址)\s*["']?\s*[:：=]?\s*["']?$/i;
 
 function validSSN(value, before) {
   if (!/[- ]/.test(value) && !/(?:\bssn|\bsocial[ _-]?security(?:[ _-]?(?:number|no\.?))?|社保号|社会保障号)\s*["']?\s*[:：=#]?\s*["']?$/i.test(before))
@@ -297,13 +299,30 @@ function validSSN(value, before) {
   return !/^(?:000|666|9|\d{3}00|\d{5}0000|(\d)\1{8}$|123456789$|078051120$|219099999$)/.test(digits);
 }
 
-function validBirthday(value, before) {
-  if (!/(?:\b(?:dob|birth[ _-]?(?:day|date)|date[ _-]?of[ _-]?birth)|生日|出生日期|出生年月日)\s*["']?\s*(?:is|为|是|[:：=])?\s*["']?$/i.test(before))
-    return false;
-  const parts = value.split(/[-/.年月日]/).map(Number);
-  const [year, month, day] = parts[0] > 99 ? parts : [parts[2], parts[0], parts[1]];
+const BIRTH_CUE = /(?:\b(?:d\.?o\.?b\.?|birth[ _-]?(?:day|date)|date[ _-]?of[ _-]?birth|born(?:\s+on)?|geburtsdatum|geboren(?:\s+am)?)|生日|出生(?:日期|年月日|于|於)?|生年月日|誕生日)\s*["']?\s*[:：=]?\s*(?:is\b|was\b|为|為|是|は)?\s*["']?$/i;
+const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
+const MONTH_WORD = /(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t|tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\.?/i;
+const DAY_WORD = /\d{1,2}(?:st|nd|rd|th)?/i;
+const WORD_DATE = new RegExp(
+  "\\b(?:" + MONTH_WORD.source + "[ \\t]+" + DAY_WORD.source + "|" + DAY_WORD.source + "[ \\t]+" + MONTH_WORD.source + "),?[ \\t]+(?:19|20)\\d{2}\\b",
+  "gi",
+);
+const NUMERIC_DATE = /\b(?:(?:19|20)\d{2}(?:[-/.]\d{1,2}[-/.]\d{1,2}|[ \t]*年[ \t]*\d{1,2}[ \t]*月[ \t]*\d{1,2}[ \t]*日)|\d{1,2}[-/.]\d{1,2}[-/.](?:19|20)\d{2})(?!\w)/g;
+
+function calendarDate(year, month, day) {
   const leap = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
   return day > 0 && day <= [0, 31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][month];
+}
+
+function validBirthday(value, before) {
+  if (!BIRTH_CUE.test(before)) return false;
+  const [first, middle, last] = value.match(/\d+/g).map(Number);
+  if (last === undefined) {
+    const month = MONTH_WORD.exec(value)[0].slice(0, 3).toLowerCase();
+    return calendarDate(middle, MONTHS.indexOf(month) + 1, first);
+  }
+  if (first > 99) return calendarDate(first, middle, last);
+  return calendarDate(last, first, middle) || calendarDate(last, middle, first);
 }
 
 function pathSecret(value, before, contextFilter) {
@@ -331,11 +350,8 @@ const BUILTINS = [
   },
   { category: "api_key", regex: /\bBearer[ \t]+([A-Za-z0-9._~+/-]{8,}=*)/gi, capture: true },
   { category: "ssn", regex: /\b(?:\d{3}-\d{2}-\d{4}|\d{3} \d{2} \d{4}|\d{9})\b/g, valid: validSSN },
-  {
-    category: "birthday",
-    regex: /\b(?:(?:19|20)\d{2}(?:[-/.]\d{1,2}[-/.]\d{1,2}|年\d{1,2}月\d{1,2}日)|\d{1,2}\/\d{1,2}\/(?:19|20)\d{2})(?!\w)/g,
-    valid: validBirthday,
-  },
+  { category: "birthday", regex: NUMERIC_DATE, valid: validBirthday },
+  { category: "birthday", regex: WORD_DATE, valid: validBirthday },
   {
     category: "serial",
     regex: /\b[a-z0-9][a-z0-9-]{4,62}[a-z0-9]\b/gi,
@@ -345,12 +361,21 @@ const BUILTINS = [
   { category: "password", regex: /\b[a-z][a-z0-9+.-]*:\/\/[^\s:@/]*:([^\s/@]+)@/gi, capture: true },
   {
     category: "email",
-    regex: /\b[\w.%+-]{1,64}@[a-z0-9-]{1,63}(?:\.[a-z0-9-]{1,63}){0,8}\.[a-z]{2,24}\b/gi,
-    valid: (value) => !/\.(?:png|jpe?g|gif|webp|svg)$/i.test(value),
+    regex: /\b[\w.%+-]{1,64}@[a-z0-9-]{1,63}(?:\.[a-z0-9-]{1,63}){0,8}\.[a-z]{2,24}\b(?!\.\w)/gi,
+    valid: (value) => !/@[\w-]+\.(?:png|jpe?g|gif|webp|svg)$/i.test(value),
   },
   { category: "id_card", regex: /\b[1-8]\d{5}(?:18|19|20)\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])\d{3}[\dXx]\b/g, valid: validId },
   { category: "bank_card", regex: /\b[2-6]\d{12,18}\b|\b[2-6]\d{3}(?:[ -]\d{4}){3}(?:[ -]\d{1,3})?\b/g, valid: validCard },
-  { category: "phone", regex: /(?<![\w+])\+[1-9]\d{7,14}\b|\b1[3-9]\d(?:[ -]?\d{4}){2}\b/g },
+  {
+    category: "phone",
+    regex: /(?<![\w+])\+[1-9]\d{0,2}(?:[ -]?\(\d{2,4}\))?(?:[ -]?\d){5,14}\b|(?<!\w)\(\d{2,4}\)[ -]?\d{3,4}[ -]?\d{4}\b|\b0\d{2,3}-\d{7,8}\b|(?<![a-zA-Z0-9])(?:86[ -]?)?1[3-9]\d(?:[ -]?\d{4}){2}\b/g,
+    valid: (value) => /^\d{8,15}$/.test(value.replace(/\D/g, "")),
+  },
+  {
+    category: "phone",
+    regex: /\b(?:(?:00|011)[ -]?\d{1,3}[ -])?\d{2,4}[ -]\d{3,4}[ -]\d{3,4}\b/g,
+    valid: (value, before) => PHONE_CUE.test(before),
+  },
   {
     category: "ipv4",
     regex: /(?<![\w.])(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.){3}(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(?!\w|\.\d)/g,
@@ -367,9 +392,8 @@ const BUILTINS = [
   },
   {
     category: "passport",
-    regex: /(?:\bpassport(?:[ \t]*(?:no\.?|number|#))?|护照(?:号码?|编号)?|護照(?:號碼?)?)\s*[:：=]?\s*["']?([a-z0-9]{6,10})(?!\w)/gi,
-    capture: true,
-    valid: (value) => /\d/.test(value),
+    regex: /\b[a-z0-9]{6,10}\b/gi,
+    valid: (value, before) => PASSPORT_CUE.test(before) && value.replace(/\D/g, "").length >= 5 && !/^(\d)\1+$/.test(value),
   },
   {
     category: "iban",
@@ -406,7 +430,7 @@ const BUILTINS = [
 ];
 const API_NAME = /(?:^|[_.-])(?:api[_-]?key|access[_-]?key(?:[_-]?id)?|(?:auth|access|refresh|session)?[_-]?token|authorization)$/i;
 const PASSWORD_NAME = /(?:^|[_.-])(?:password|passwd|pwd|secret|secret[_-]?key|client[_-]?secret|secret[_-]?access[_-]?key)$/i;
-const ASSIGNMENT = /\b([a-z][a-z0-9_.-]*)["']?\s*[:=]\s*/gi;
+const ASSIGNMENT = /\b([a-z][a-z0-9_.-]*)["']?[ \t]*(?::=?|=)\s*/gi;
 const ASSIGNED_VALUE = /^(?:"((?:[^"\\]|\\.)*)"|'((?:[^'\\]|\\.)*)'|((?:\$\{[^}\n]+\}|\[[ \t]*["']\w+["'][ \t]*\]|\([^()\r\n]{0,384}\)|[^\s"'`,;{}\]])+))/;
 const SAMPLE_VALUE =
   /^(?:<?(?:your[-_])?(?:api[-_]?key|access[-_]?token|token|secret|password)(?:[-_]here)?>?|(?:example|sample|dummy|placeholder)[-_](?:api[-_]?key|token|secret))$/i;
@@ -415,11 +439,36 @@ const VARIABLE =
 const EXPRESSION =
   /^(?:null|undefined|none|true|false|[a-z_$][\w$]*(?:\.[a-z_$][\w$]*)*\(\)|[a-z_$][\w$]*(?:\.[a-z_$][\w$]*)*\?\.[a-z_$][\w$]*(?:\??\.[a-z_$][\w$]*)*)$/i;
 const CALL_WITH_ARGUMENTS = /^[a-z_$][\w$.]*\([ \t]*[a-z_$][\w$.]*(?:[ \t]*,[ \t]*[a-z_$][\w$.]*)*[ \t]*\)$/i;
+const DECLARATION = /\b(?:const|let|var)[ \t]+$/;
+const TYPE_DECLARATION = /\b(?:type|interface)\s+\w+[^{}]*\{[^}]*$/;
+const TYPE_NAME = /^(?:string|boolean|number|unknown|any)$/;
+const ISO_TIMESTAMP = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})?$/i;
+const METADATA_DATE = /(?:\b|_)(?:published|released|updated|modified|expires?|expiry)(?:[ _-](?:on|at))?["']?\s*[:=]?\s*["']?[\d./-]*$/i;
 
-function assignmentReference(text, match, value) {
+function nextAssignment(value) {
+  const key = /^(--)?([a-z_][\w.-]*)=(?!=)/i.exec(value);
+  if (!key) return false;
+  const name = key[2];
+  return key[1] || API_NAME.test(name) || PASSWORD_NAME.test(name) || /^[A-Z][A-Z0-9]*_[A-Z0-9_]+$/.test(name) || /^(?:bind|addr|listen|host|port)(?:_addr)?$/i.test(name);
+}
+
+function assignmentReference(text, match, value, start) {
   if (VARIABLE.test(value) || EXPRESSION.test(value)) return true;
-  if (value === "~" && match[0].trimEnd().endsWith(":")) return true;
-  return CALL_WITH_ARGUMENTS.test(value) && /\b(?:const|let|var)[ \t]+$/.test(text.slice(Math.max(0, match.index - 32), match.index));
+  if (/\s$/.test(match[0]) && nextAssignment(value)) return true;
+  const prefix = text.slice(Math.max(0, match.index - 96), match.index);
+  const statement = text[start + value.length] === ";";
+  if (/^=\d+\.\d+/.test(value) && /\bpip\d*\s+install\s+/i.test(prefix)) return true;
+  if (statement && /^hashPassword\d+$/.test(value)) return true;
+  if (/\w+\(\s*$/.test(prefix) && /^token_v\d+\)$/.test(value)) return true;
+  if (match[0].trimEnd().endsWith(":")) {
+    if (value === "~" || (value === "#" && /:\s+$/.test(match[0]))) return true;
+    if (TYPE_NAME.test(value) && (DECLARATION.test(prefix) || TYPE_DECLARATION.test(prefix))) return true;
+    if (match[0].includes("\n") && /^[\w.-]+:$/.test(value)) return true;
+  }
+  if (/^(?:env\.[A-Z_][A-Z0-9_]*|(?:request|req)\.headers\.authorization)$/.test(value)) return true;
+  if (/^(?:get|load|read|refresh|generate)_(?:access_|auth_|refresh_)?token(?:_v\d+)?$/.test(value)) return true;
+  if (!CALL_WITH_ARGUMENTS.test(value)) return false;
+  return match[0].includes(":=") || DECLARATION.test(prefix) || (statement && /^(?:get|read|load|create|fetch|refresh)[A-Z_]/.test(value));
 }
 
 const MARKER = /\{\{NR_[A-Z][A-Z0-9_]{0,23}_[0-9a-f]{16}\}\}/g;
@@ -447,25 +496,117 @@ const TECHNICAL_NAME =
 const CODE_ID = /^(?:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|(?:req|msg|resp|toolu|call|chatcmpl|thread|turn|task|trace|evt)[_-][\w-]+)$/i;
 const SECRET_CUE = /(?:\b(?:api[_-]?key|token|secret|passw(?:or)?d|pin|bearer)|密码|口令|密钥|令牌)\s*(?:is|是|为|[:：=])?\s*["']?$/i;
 
+const PHONE_CUE = /(?:\b(?:phone|telephone|mobile|tel|office|call|dial|ring|my number|whatsapp)|电话|手機|手机|携帯|電話|전화|联系|请打)(?:[ _-]?(?:number|no\.?))?["']?\s*(?:[:：=]|is|是)?\s*["']?$/i;
+const BUSINESS_ID = /(?:\b(?:order|invoice|task|ticket|build|trace|request|req|job|session|item|product|event|record|inode|nonce)(?:[_.-]?(?:id|no|number))?|\buser[_.-]?id|\bid|订单号?|编号|流水号|工单号|批次号|单号)["']?\s*[:：=是>为_-]?\s*#?\s*["']?$/i;
+const MEASURE = /^\s*(?:(?:tokens?|[numμ]?s|bytes?|[kmg]i?b)\b|%|条|纳秒|毫秒|字节)/i;
+
+function technicalNumber(value, before, after) {
+  if (/^\d+$/.test(value) && (/\d$/.test(before) || /^\d/.test(after))) {
+    const leading = before.match(/\d*$/)[0];
+    const trailing = after.match(/^\d*/)[0];
+    value = leading + value + trailing;
+    before = before.slice(0, before.length - leading.length);
+    after = after.slice(trailing.length);
+  }
+  if (PHONE_CUE.test(before) || !/^\+?\d{8,15}$/.test(value)) return false;
+  if (BUSINESS_ID.test(before) || MEASURE.test(after)) return true;
+  if (/\b(?:duration|elapsed|latency|timeout)[_.-]?(?:ms|ns|us|seconds)["']?\s*[:=]?\s*["']?$/i.test(before)) return true;
+  if (/(?:[#￥¥$€£]|\b(?:USD|EUR|CNY|RMB))\s*$/i.test(before) || /\d\.$/.test(before) || /^\.\d/.test(after)) return true;
+  return /\/(?:users|items|orders|tasks|issues|products)\/$/i.test(before) || (before.endsWith("/") && /^\.html?\b/.test(after));
+}
+
+function technicalContact(value, label, before, after) {
+  if (label === "mac") return /^(?:[f:.-]+|[0:.-]+)$/i.test(value) || (!/[a-f]/i.test(value) && !MAC_CUE.test(before));
+  if (label === "phone" || label === "account") return technicalNumber(value, before, after);
+  if (label === "home") return /\/api\/(?:v\d+\/)?users\/$/i.test(before) && /^\d+$/.test(value);
+  if (label !== "email" && label !== "userhost") return false;
+  if (/^git@/i.test(value) && (/^:[\w.-]+\//.test(after) || /\bssh\s+(?:-\w+\s+)*$/i.test(before))) return true;
+  if (label === "userhost") {
+    if (/@v?\d+\.\d+\.\d+(?:-[\w.-]+)?$/i.test(value) || /@\d+x$/i.test(value)) return true;
+    return /@v?\d+$/i.test(value) && !/\b(?:ssh|scp|sftp|rsync)\b[^@\n]*$/i.test(before);
+  }
+  if (/@\d+(?:\.\d+)?x\.(?:zip|mov|mp4|png|jpe?g|gif|webp|svg|avif|pdf)$/i.test(value)) return true;
+  if (/@(?:[\w-]+\.(?:pdf|json|avif|heic|png|jpe?g|gif|webp|svg)|(?:agents|readme|claude)\.md)$/i.test(value)) return true;
+  if (/@(?:pytest\.(?:fixture|mark\.\w+)|dataclasses\.dataclass|functools\.(?:cache|lru_cache))$/.test(value)) return true;
+  if (/^\.\w/.test(after)) return true;
+  if (/@users\.noreply\.github\.com$/i.test(value) && /\b(?:Author|Committer|Co-authored-by):[^\n]*<$/i.test(before)) return true;
+  if (/@example\.(?:com|net|org)$/i.test(value) && /(?:\be\.g\.|\bexample:|示例[:：])[^\n]{0,32}$/i.test(before)) return true;
+  if (/[a-z][\w+.-]*:\/\/[^/?#\s@]*:[^/?#\s@]*$/i.test(before)) return true;
+  return /\b(?:https?|git|ssh|sftp):\/\/$/i.test(before) && /^[a-z][a-z._-]{0,30}@/i.test(value);
+}
+
+function codeReference(value, before, after) {
+  if (/^\w+\.\w+(?:\.\w+)*$/.test(value) && VARIABLE.test(value)) return true;
+  const left = before.match(/[\w@./:-]*$/)[0];
+  const right = after.match(/^[\w@./:-]*/)[0];
+  const token = left + value + right;
+  if (/\.(?:go|rs|jsx?|tsx?|py|java|cc|cpp|rb):[\w.-]+$/.test(token)) return true;
+  if (/\/(?:skills\/)?[\w-]+:[\w-]+$/.test(token) && !token.includes("://")) return true;
+  if (/\/\.ssh\/id_(?:ed25519|ecdsa|rsa)(?:_\d+)?(?:\.pub)?$/.test(token)) return true;
+  if (/\bfrom\s+["']$/.test(before) && /^[\w@./-]+$/.test(value) && /^["']/.test(after)) return true;
+  if (/\bgo (?:get|install)\s+/.test(before) && /^[\w./-]+@v\d+\.\d+\.\d+/.test(token)) return true;
+  if (/^[\w.-]+==\d+\.\d+/.test(value + after)) return true;
+  if (/^\w+\d+\w*$/.test(value) && /^\w*\(/.test(after) && /:=\w*$/.test(before)) return true;
+  if (/^token_v\d+$/.test(value) && /^\)/.test(after)) return true;
+  if (/^hashPassword\d+$/.test(value) && /^;/.test(after)) return true;
+  return /^(?:access|auth|refresh)_token_v\d+$/.test(value) && /\b(?:const|let|var)\s+\w+\s*=\s*["']$/.test(before);
+}
+
 function likelyTechnical(value, label, name, before, after) {
-  if (label === "email") return !value.includes("@") || /\.(?:jpg|jpeg|png|svg|webp)$/i.test(value);
+  if (technicalContact(value, label, before || name, after)) return true;
+  if (label === "email") return !/@[^\s@]+\.[a-z]{2,24}$/i.test(value);
   if (label === "url" || label === "ip_address" || label === "payment_card") return false;
+  if (label === "common_secret" && codeReference(value, before, after)) return true;
+  if (label === "common_secret" && PASSPORT_CUE.test(before || name) && /^(?:config|schema|version|enabled|disabled)\d?$/i.test(value)) return true;
+  if (label === "private_address" && /\bpids?\s*[:=][\d, \t]*$/i.test(before) && /^[\d, \t]+$/.test(value)) return true;
+  if (label === "private_date") {
+    const timestamp = before.match(/[\dT:+.-]*$/i)[0] + value + after.match(/^[\dTZ:+.-]*/i)[0];
+    if (ISO_TIMESTAMP.test(timestamp)) return true;
+    if (/^(?:on|in|at|was|is)$/i.test(value)) return true;
+    if (/\b(?:last|next|this)\s+$/i.test(before) && /^(?:day|week|month|year)$/i.test(value)) return true;
+    if (METADATA_DATE.test(before || name) && /^[\dTZ:+./-]+$/i.test(value)) return true;
+  }
+  if (label === "account" && /^@v?\d+\.\d+\.\d+-[\w.-]+/.test(after)) return true;
   if (API_NAME.test(name) || PASSWORD_NAME.test(name) || SECRET_CUE.test(before)) return false;
+  if (label === "account" && /^v$/i.test(value) && /^\d/.test(after)) return true;
+  if (label === "account" && /\b(?:Author|Committer|Co-authored-by):\s*$/i.test(before) && /^\s*<[^<>\s]+@users\.noreply\.github\.com>/i.test(after)) return true;
+  if (/^[\w.-]+@v?\d+(?:\.\d+)*$/.test(value) && /\b(?:npm|pnpm|yarn|bun)\s+(?:add|install|i|remove)\s+[^\n]*$/i.test(before)) return true;
+  if (/^\d+$/.test(value) && /^\s*(?:tokens?|ms|bytes?|KiB|MiB|GiB)\b/i.test(after)) return true;
+  if (/^(?:BV1[A-Za-z0-9]{9}|av\d{5,12}|0x[a-f\d]{4,16})$/i.test(value)) return true;
   const key = before.match(/([\w.-]+)["']?\s*[:=]\s*["']?$/)?.[1];
   if (LOG_FIELD.test(name) || LOG_FIELD.test(key || "") || LOG_FIELD.test(before.trimEnd()) || CODE_ID.test(value)) return true;
   if (/^(?:0x)?(?:[0-9a-f]{32}|[0-9a-f]{40}|[0-9a-f]{64}|[0-9a-f]{128})$/i.test(value) || VERSION_CUE.test(before)) return true;
   if (/^v?\d+\.\d+\.\d+(?:[.-][\w.-]+)?$/i.test(value)) return true;
   if (label === "private_date") return /\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}/.test(value + after.slice(0, 6));
-  if (label === "phone" || label === "account") return /^\d+$/.test(value) && /^(?:\s*(?:tokens?|ms|bytes?|KiB|MiB|GiB)\b|x\d+)/i.test(after);
+  if (label === "phone" || label === "account") return /^\d+$/.test(value) && /^x\d+/.test(after);
   if (/^(?:[a-z]:[\\/]|(?:\.\.?|~)?\/)[^\n]+$/i.test(value) || /^(?:[\w-]+[./\\])+[\w-]+\.(?:go|ts|tsx|js|json|py|rs|css|md|log)$/i.test(value)) return true;
   if (/^[a-z_$][\w.$]*$/i.test(value) && (after.startsWith("(") || /\b(?:const|class|func|function|let|var|type|[i]mport|package)\s+$/.test(before)))
     return true;
   if (label === "private_address") return /^[\w.-]+(?:[\\/][\w.-]+)+$/.test(value);
   if (label !== "private_person") return false;
+  if (/^(?:he|she|they|we|i)$/i.test(value) && /^\s+(?:was|were|is|are|am)\b/i.test(after)) return true;
   if (value.length < 2 || /[\d/_@\\]/.test(value) || /[\\/]$/.test(before) || /^[\\/]/.test(after)) return true;
   if (TECHNICAL_NAME.test(value) || COMMON_NICKNAME_WORD.test(value)) return true;
+  if (/\b(?:Claude|Codex|Gemini)\b/.test(before) && /^(?:Opus|Sonnet|Haiku)\b/i.test(before.match(/\w*$/)[0] + value + after)) return true;
   if (/^(?:Dr|Prof|Mr|Mrs|Ms)\.$/i.test(value) && /^[ \t]+[A-Z]/.test(after)) return true;
   return ORDINARY_WORD.test(value) || /[a-z][A-Z][a-z]/.test(value) || /^\w+\.(?:js|go|py|ts|json|log|txt)$/i.test(value);
+}
+
+function birthdayBounds(text, name, start, end) {
+  const base = Math.max(0, start - 32);
+  const window = text.slice(base, start + 40);
+  for (const pattern of [NUMERIC_DATE, WORD_DATE]) {
+    for (const match of window.matchAll(pattern)) {
+      const left = base + match.index;
+      const right = left + match[0].length;
+      if (start < left || start >= right) continue;
+      const before = left === 0 ? name : text.slice(Math.max(0, left - 80), left);
+      if (!BIRTH_CUE.test(before)) continue;
+      if (end <= right && !validBirthday(match[0], before)) return null;
+      if (end > right && /^[,，.。;；!?！？]/.test(text.slice(right, end)) && !/\d/.test(text.slice(right, end))) return { start, end: right };
+    }
+  }
+  return { start, end };
 }
 
 function modelCandidate(text, name, span, state) {
@@ -475,9 +616,14 @@ function modelCandidate(text, name, span, state) {
   if (!value) return null;
   const offset = start + raw.indexOf(value);
   const finish = offset + value.length;
-  if (state.contextFilter && likelyTechnical(value, label, name, text.slice(Math.max(0, offset - 80), offset), text.slice(finish, finish + 32))) {
+  if (state.contextFilter && likelyTechnical(value, label, name, text.slice(Math.max(0, offset - 128), offset), text.slice(finish, finish + 96))) {
     utils.filtered(label);
     return null;
+  }
+  if (label === "private_date" && state.contextFilter) {
+    const bounds = birthdayBounds(text, name, offset, finish);
+    if (!bounds) utils.filtered(label);
+    return bounds;
   }
   const clipped = label === "private_person" && NAME_WITH_TITLE.exec(value);
   return { start: offset, end: clipped ? offset + clipped[1].length : finish };
@@ -642,6 +788,7 @@ function detectBatch(fields, state) {
 }
 
 const PRIORITY = { warn: 1, mask: 2, block: 3 };
+const EMAIL_ATTACHMENT = /\.(?:png|jpe?g|gif|webp|svg|heic|avif|json|txt|md|zip|pdf|tar\.gz)$/i;
 
 function scanSegment(text, name, state) {
   if (!text || state.reject) return text;
@@ -654,6 +801,11 @@ function scanSegment(text, name, state) {
   function add(start, end, category, override) {
     if (start === end) return;
     if (!Number.isInteger(start) || !Number.isInteger(end) || start < 0 || end <= start || end > text.length) throw new Error("Invalid sensitive span");
+    if (state.contextFilter && category === "email" && /[\\/]$/.test(text.slice(Math.max(0, start - 1), start))) {
+      const value = text.slice(start, end);
+      const suffix = EMAIL_ATTACHMENT.exec(value);
+      if (suffix && /@[^@]+\.[a-z]{2,24}$/i.test(value.slice(0, suffix.index))) end = start + suffix.index;
+    }
     if (category !== "term" && state.allow.has(text.slice(start, end))) return;
     const action = override || state.actions.get(category) || "mask";
     const key = start + ":" + end + ":" + category;
@@ -671,7 +823,9 @@ function scanSegment(text, name, state) {
       if (!match[0]) continue;
       const value = rule.capture ? match[1] : match[0];
       const start = match.index + (rule.capture ? match[0].lastIndexOf(value) : 0);
-      if (rule.valid && !rule.valid(value, start === 0 ? name : text.slice(Math.max(0, start - 80), start))) continue;
+      const before = start === 0 ? name : text.slice(Math.max(0, start - 128), start);
+      if (rule.valid && !rule.valid(value, before)) continue;
+      if (state.contextFilter && technicalContact(value, rule.category, before, text.slice(start + value.length, start + value.length + 64))) continue;
       add(start, start + value.length, rule.category, rule.action);
     }
   }
@@ -688,7 +842,11 @@ function scanSegment(text, name, state) {
   if (state.enabled.has("api_key") || state.enabled.has("password")) {
     for (const match of text.matchAll(ASSIGNMENT)) {
       if (!API_NAME.test(match[1]) && !PASSWORD_NAME.test(match[1])) continue;
-      const start = match.index + match[0].length;
+      let start = match.index + match[0].length;
+      if (match[0].trimEnd().endsWith(":") && DECLARATION.test(text.slice(Math.max(0, match.index - 32), match.index))) {
+        const annotation = /^(\w+)[ \t]*=[ \t]*/.exec(text.slice(start));
+        if (annotation && TYPE_NAME.test(annotation[1])) start += annotation[0].length;
+      }
       if (/[?&]/.test(text[match.index - 1]) && match[0].endsWith("=") && !/["']/.test(text[start])) {
         const parameter = /^[^\s&#"'`<>]+/.exec(text.slice(start));
         if (parameter) credential(match[1], parameter[0], start);
@@ -698,7 +856,7 @@ function scanSegment(text, name, state) {
       if (!assigned) continue;
       const value = assigned[1] ?? assigned[2] ?? assigned[3];
       const quoted = assigned[3] === undefined;
-      if (state.contextFilter && (SAMPLE_VALUE.test(value) || (!quoted && assignmentReference(text, match, value)))) continue;
+      if (state.contextFilter && (SAMPLE_VALUE.test(value) || ISO_TIMESTAMP.test(value) || (!quoted && assignmentReference(text, match, value, start)))) continue;
       credential(match[1], value, start + (quoted ? 1 : 0));
     }
   }

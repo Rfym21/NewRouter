@@ -28,11 +28,16 @@ import (
 
 func sampleImage(t *testing.T) []byte {
 	t.Helper()
+	return sampleImageAtSize(t, 35)
+}
+
+func sampleImageAtSize(t *testing.T, size float64) []byte {
+	t.Helper()
 	faceData, err := opentype.Parse(goregular.TTF)
 	if err != nil {
 		t.Fatal(err)
 	}
-	face, err := opentype.NewFace(faceData, &opentype.FaceOptions{Size: 35, DPI: 72})
+	face, err := opentype.NewFace(faceData, &opentype.FaceOptions{Size: size, DPI: 72})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -107,6 +112,32 @@ func TestReadRealWeights(t *testing.T) {
 	}
 }
 
+func TestSmallMarkerReadback(test *testing.T) {
+	if os.Getenv("PPOCR_DIR") == "" {
+		test.Skip("set PPOCR_DIR to the local PP-OCRv6 weights directory")
+	}
+	const marker = "NRDCMKNU78Q4T98"
+	document, err := Read(test.Context(), sampleImageAtSize(test, 20))
+	if err != nil {
+		test.Fatal(err)
+	}
+	if lines := document.Lines(); len(lines) != 2 || !strings.HasPrefix(lines[0], "PRIVATE ") {
+		test.Fatalf("unexpected source lines %q", lines)
+	}
+	result, err := document.RedactSpans(test.Context(), []int{0}, map[int][]Span{0: {{End: 7, Marker: marker}}})
+	if err != nil {
+		test.Fatal(err)
+	}
+	second, err := Read(test.Context(), result)
+	if err != nil {
+		test.Fatal(err)
+	}
+	text := strings.Join(second.Lines(), " ")
+	if strings.Contains(text, "PRIVATE") || !strings.Contains(text, marker) || !strings.Contains(text, "NOTE") || !strings.Contains(text, "PUBLIC") {
+		test.Fatalf("small marker or surrounding text not preserved %q", text)
+	}
+}
+
 func TestMarkerBoundariesAndFallback(test *testing.T) {
 	line := engine.Line{Text: "🦊 fox public", Box: image.Rect(0, 0, 320, 40), Gaps: map[int]int{2: 60, 6: 180}}
 	canvas := image.NewRGBA(line.Box)
@@ -138,6 +169,35 @@ func TestMarkerBoundariesAndFallback(test *testing.T) {
 			if output.RGBAAt(col, row) != (color.RGBA{A: 255}) {
 				test.Fatal("an oversized marker must leave an opaque black box")
 			}
+		}
+	}
+}
+
+func TestCompactMarkerBounds(test *testing.T) {
+	const marker = "NRDCMKNU78Q4T98"
+	for _, width := range []int{63, 64, 74, 112} {
+		box := image.Rect(14, 11, 14+width, 35)
+		canvas := image.NewRGBA(image.Rect(0, 0, 152, 46))
+		draw.Draw(canvas, box, image.Black, image.Point{}, draw.Src)
+		drawMarker(canvas, labelBox{bounds: box, marker: marker})
+		visible := false
+		for row := range canvas.Rect.Dy() {
+			for col := range canvas.Rect.Dx() {
+				pixel := canvas.RGBAAt(col, row)
+				if !image.Pt(col, row).In(box) {
+					if pixel != (color.RGBA{}) {
+						test.Fatalf("marker outside %v at %d,%d", box, col, row)
+					}
+					continue
+				}
+				if pixel.A != 255 {
+					test.Fatalf("non-opaque marker in %v", box)
+				}
+				visible = visible || pixel.R > 0
+			}
+		}
+		if visible != (width >= 64) {
+			test.Fatalf("unexpected marker visibility for %v", box)
 		}
 	}
 }

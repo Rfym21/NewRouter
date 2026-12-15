@@ -522,6 +522,14 @@ func checkGuardBoundaries(test *testing.T) {
 	for _, sample := range []string{
 		`token = os.environ["APP_TOKEN"]`, "const token = config?.token;", "const token = readToken(options);", "token: ~",
 		"https://docs.alder-demo.net/guides/2026-12-introduction-to-react", "请跟小组确认材料。", "请让小区处理通知。",
+		"v" + "13955" + "550421", "<usage>12004789 tokens left</usage>", "user_id=" + "13955" + "550408",
+		"npm install ui-lib@v42", "git clone git" + "@repo.sandbox.test:team/service.git", "config token: bind=127.0.0.1:4400",
+		"参考视频 BV1J9Fm7zQp3 和 av561128", "const token = request.headers.authorization;",
+		"import { encode } from 'stream-token-kit';", "go get code.sandbox.test/fixture/module@v1.7.2",
+		"see src/credentials.ts:L23-L68", "token-helper==3.4.2", "pids: 14001, 14002, 14811, 14829",
+		"auth_token= HOST=localhost:3100", "invoice #" + "13955" + "550410", "duration_ms=" + "13955" + "550411",
+		"born on April 31, " + "1989", "passport: config2", "published 11/12/" + "2015", "paid last week",
+		`"credential_expires": "2025-02-16T10:12:09Z"`,
 	} {
 		chat := sessionChat(test, 5, 9, "", sample)
 		assert.Equal(test, sample, chat.text)
@@ -529,10 +537,29 @@ func checkGuardBoundaries(test *testing.T) {
 	}
 	for _, sample := range []struct{ before, value, after string }{
 		{"DOB: ", "03/14/" + "1991", ""},
+		{"Birthday is ", "Sept. 8th, " + "1992", ", end"},
+		{"She was born ", "4th Oct " + "1997", ", end"},
+		{"Born on ", "March 4, " + "1988", ", end"},
+		{"Date of birth: ", "13 Sep " + "1988", ", updated 2025-08-16"},
+		{"誕生日は", "1990/03/" + "07", ", end"},
+		{"护照号码为", "EZ" + "5138650", ", done"},
+		{"NIC ", "02:84:2b:" + "0c:63:11", " online"},
 		{"明早让", "阿" + "柚", "带上材料。"},
 		{"明天跟", "小" + "槐", "核对一下。"},
 		{"You may call me ", "Wren", " for short."},
 		{"Please notify Dr. ", "Da" + "vid Gar" + "dner", "."},
+		{"Call ", "+81 90-" + "5555-0147", " tomorrow."},
+		{"Office ", "(310) 555-" + "0164", " ext 753"},
+		{"dial ", "011 44 123 " + "5555 0197", " now"},
+		{"postgres://service:", "SyntheticPass17", "@db.sandbox.test:5432/name"},
+		{"token=", "BV1J9Fm7zQp3", ""},
+		{"[orderId=13955" + "550424] mobile: ", "13955" + "550425", " (on call)"},
+		{`"credential_expires": "2025-02-16T10:12:09Z", mobile: `, "13955" + "550436", ""},
+		{"access_token= PORT=4100 access_token=", "Fjord" + "735145PiNe", " retries=3"},
+		{`const apiKey: string = "`, "Fixture" + "1358Arch", `";`},
+		{"Pack vector@3x.webp and notify ", "notice" + "@dept.sandbox.org", " before upload."},
+		{"Saved reports/batch3/", "export3" + "@dept.sandbox.org", ".pdf for approval"},
+		{"https://gateway.demo.test/v2?access_token=", "Ballad%26" + "tulip51D", "&page=2&locale=zh#section"},
 		{"https://app.sparrow-demo.net/view?token=", "cF7wNQ3Xf8Sw" + "aT12dL0p", "&lang=zh"},
 		{"https://example.org/get?token=", "Rivulet23" + "Sample9Weave", "&page=2"},
 	} {

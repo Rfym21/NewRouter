@@ -11,6 +11,7 @@ import (
 
 	engine "new-router/pkg/ppocr/internal/ppocr"
 
+	xdraw "golang.org/x/image/draw"
 	"golang.org/x/image/font"
 	"golang.org/x/image/font/gofont/gomonobold"
 	"golang.org/x/image/font/opentype"
@@ -128,7 +129,11 @@ func drawMarker(img *image.RGBA, label labelBox) {
 	box := label.bounds.Inset(4)
 	size := min(32, box.Dy(), box.Dx()*5/(3*len(label.marker)))
 	if size < 13 {
-		return
+		box = label.bounds.Inset(2)
+		if box.Dx() < 4*len(label.marker) || box.Dy() < 8 {
+			return
+		}
+		size = min(12, box.Dy())
 	}
 	data, err := markerFont()
 	if err != nil {
@@ -140,10 +145,20 @@ func drawMarker(img *image.RGBA, label labelBox) {
 	}
 	defer face.Close()
 	bounds, advance := font.BoundString(face, label.marker)
-	if advance.Ceil() > box.Dx() || (bounds.Max.Y-bounds.Min.Y).Ceil() > box.Dy() {
+	if (bounds.Max.Y - bounds.Min.Y).Ceil() > box.Dy() {
 		return
 	}
-	left := box.Min.X + (box.Dx()-advance.Ceil())/2
+	width := advance.Ceil()
+	if width > box.Dx() {
+		strip := image.NewRGBA(image.Rect(0, 0, width, size))
+		draw.Draw(strip, strip.Bounds(), image.Black, image.Point{}, draw.Src)
+		writer := font.Drawer{Dst: strip, Src: image.White, Face: face, Dot: fixed.P(0, (size+face.Metrics().CapHeight.Ceil())/2)}
+		writer.DrawString(label.marker)
+		top := box.Min.Y + (box.Dy()-size)/2
+		xdraw.BiLinear.Scale(img, image.Rect(box.Min.X, top, box.Max.X, top+size), strip, strip.Bounds(), draw.Src, nil)
+		return
+	}
+	left := box.Min.X + (box.Dx()-width)/2
 	baseline := box.Min.Y + (box.Dy()+face.Metrics().CapHeight.Ceil())/2
 	writer := font.Drawer{Dst: img.SubImage(label.bounds).(*image.RGBA), Src: image.White, Face: face, Dot: fixed.P(left, baseline)}
 	writer.DrawString(label.marker)

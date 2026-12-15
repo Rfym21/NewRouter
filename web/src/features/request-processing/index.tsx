@@ -72,6 +72,8 @@ import {
   requireServerSuccess,
 } from '@/lib/server-error-message'
 
+import { RedactionStatsSheet } from './redaction-stats-sheet'
+
 /**
  * The request processing page: the instances in the order they run. Every
  * change saves the whole list at once.
@@ -349,12 +351,15 @@ export function RequestProcessing() {
 
   return (
     <>
-      <SectionPageLayout>
+      <SectionPageLayout stackActionsOnMobile>
         <SectionPageLayout.Title>
           {t('Request processing')}
         </SectionPageLayout.Title>
         <SectionPageLayout.Actions>
           <NodeSyncIndicator topics={['options']} />
+          <RedactionStatsSheet
+            plugin={plugins.find((plugin) => plugin.key === 'newrouter-redact')}
+          />
           {sharedConfigPlugins.length > 0 && (
             <Button
               variant='outline'

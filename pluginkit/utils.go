@@ -64,7 +64,7 @@ func injectGlobals(runtime *moejs.Runtime, identity func() string, now func() ti
 	if err != nil {
 		return err
 	}
-	utils, err := namespaceObject(r, map[string]moejs.Value{
+	utilities := map[string]moejs.Value{
 		"fetch": runtime.Function("fetch", 1, func(r *moejs.Realm, _ moejs.Value, args []moejs.Value) (moejs.Value, error) {
 			call := currentCall()
 			if call == nil {
@@ -107,7 +107,7 @@ func injectGlobals(runtime *moejs.Runtime, identity func() string, now func() ti
 			}
 			return call.keywords(r, moejs.Arg(args, 0), moejs.Arg(args, 1), moejs.Arg(args, 2))
 		}),
-		"placeholder": runtime.Function("placeholder", 2, func(r *moejs.Realm, _ moejs.Value, args []moejs.Value) (moejs.Value, error) {
+		"placeholder": runtime.Function("placeholder", 3, func(r *moejs.Realm, _ moejs.Value, args []moejs.Value) (moejs.Value, error) {
 			call := currentCall()
 			if call == nil || call.hook != "ingress" || call.transform == nil || call.transform.Stage != "ingress" || call.transform.Placeholder == nil {
 				return moejs.Undefined(), fmt.Errorf("utils.placeholder is not available in this hook")
@@ -120,7 +120,14 @@ func injectGlobals(runtime *moejs.Runtime, identity func() string, now func() ti
 			if err != nil {
 				return moejs.Undefined(), err
 			}
-			marker, err := call.transform.Placeholder(kind, value)
+			register := call.transform.Placeholder
+			if format := moejs.Arg(args, 2); !format.IsUndefined() {
+				if !format.IsString() || format.AsString().GoString() != "image" || call.transform.ImagePlaceholder == nil {
+					return moejs.Undefined(), r.TypeError("unsupported placeholder format")
+				}
+				register = call.transform.ImagePlaceholder
+			}
+			marker, err := register(kind, value)
 			if err != nil {
 				return moejs.Undefined(), err
 			}
@@ -350,7 +357,9 @@ func injectGlobals(runtime *moejs.Runtime, identity func() string, now func() ti
 			}
 			return r.FromGo(signed)
 		}),
-	})
+	}
+	addRedactionUtils(utilities, runtime, currentCall)
+	utils, err := namespaceObject(r, utilities)
 	if err != nil {
 		return err
 	}

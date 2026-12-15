@@ -89,69 +89,103 @@ func give(count int) {
 	}
 }
 
-func (m *Model) Find(ctx context.Context, text string) ([]Span, error) {
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	tokens := m.tok.encode(ctx, text)
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	if len(tokens) == 0 {
-		return nil, nil
-	}
-	lab := make([]int, len(tokens))
-	probability := make([]float64, len(tokens))
-	margin := make([]int, len(tokens))
-	for index := range margin {
-		margin[index] = -1
-	}
-	for start := 0; start < len(tokens); start += window - overlap {
+type prediction struct {
+	label, margin int
+	probability   float64
+}
+
+type sequence struct {
+	textIndex  int
+	tokens     []token
+	result     []prediction
+	start, end int
+}
+
+func (model *Model) FindBatch(ctx context.Context, texts []string) ([][]Span, error) {
+	results := make([][]Span, len(texts))
+	var pending []sequence
+	rows := 0
+	for textIndex, text := range texts {
+		tokens := model.tok.encode(ctx, text)
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		end := min(start+window, len(tokens))
-		ids := make([]int, 0, end-start+2)
+		result := make([]prediction, len(tokens))
+		for start := 0; start < len(tokens); start += window - overlap {
+			end := min(start+window, len(tokens))
+			length := end - start + 2
+			if rows+length > maxPos {
+				if err := model.infer(ctx, pending, rows, results); err != nil {
+					return nil, err
+				}
+				clear(pending)
+				pending, rows = pending[:0], 0
+			}
+			pending = append(pending, sequence{textIndex, tokens, result, start, end})
+			rows += length
+			if end == len(tokens) {
+				break
+			}
+		}
+	}
+	if rows > 0 {
+		if err := model.infer(ctx, pending, rows, results); err != nil {
+			return nil, err
+		}
+	}
+	return results, ctx.Err()
+}
+
+func (model *Model) infer(ctx context.Context, batch []sequence, rows int, results [][]Span) error {
+	procs, err := take(ctx)
+	if err != nil {
+		return err
+	}
+	defer give(procs)
+	ids := make([]int, 0, rows)
+	lengths := make([]int, len(batch))
+	for index, part := range batch {
+		lengths[index] = part.end - part.start + 2
 		ids = append(ids, 0)
-		for _, token := range tokens[start:end] {
+		for _, token := range part.tokens[part.start:part.end] {
 			ids = append(ids, token.id)
 		}
 		ids = append(ids, 2)
-		procs, err := take(ctx)
-		if err != nil {
-			return nil, err
-		}
-		logits, err := func() ([]float32, error) {
-			defer give(procs)
-			return m.net.logits(ctx, ids, procs)
-		}()
-		if err != nil {
-			return nil, err
-		}
-		for offset := 0; offset < end-start; offset++ {
-			index := start + offset
-			interior := min(offset, end-start-1-offset)
-			if interior <= margin[index] {
-				continue
-			}
-			row := logits[(offset+1)*len(labels) : (offset+2)*len(labels)]
-			best, maximum := 0, row[0]
-			for candidate, score := range row {
-				if score > maximum {
-					best, maximum = candidate, score
-				}
-			}
-			var sum float64
-			for _, score := range row {
-				sum += math.Exp(float64(score - maximum))
-			}
-			margin[index], lab[index], probability[index] = interior, best, 1/sum
-		}
-		if end == len(tokens) {
-			break
-		}
 	}
-	return decode(tokens, lab, probability), ctx.Err()
+	logits, err := model.net.logits(ctx, ids, lengths, procs)
+	if err != nil {
+		return err
+	}
+	for index, part := range batch {
+		part.read(logits)
+		if part.end == len(part.tokens) {
+			results[part.textIndex] = decode(part.tokens, part.result)
+		}
+		logits = logits[lengths[index]*len(labels):]
+	}
+	return ctx.Err()
+}
+
+func (part sequence) read(logits []float32) {
+	for index := part.start; index < part.end; index++ {
+		margin := min(index-part.start+1, part.end-index)
+		if margin <= part.result[index].margin {
+			continue
+		}
+		rowStart := (index - part.start + 1) * len(labels)
+		row := logits[rowStart : rowStart+len(labels)]
+		best, maximum := 0, row[0]
+		for candidate, score := range row {
+			if score > maximum {
+				best, maximum = candidate, score
+			}
+		}
+		var sum float64
+		for _, score := range row {
+			sum += math.Exp(float64(score - maximum))
+		}
+		part.result[index] = prediction{best, margin, 1 / sum}
+	}
 }
 
 type carried struct{ p atomic.Pointer[any] }
@@ -168,26 +202,26 @@ func (c *carried) rethrow() {
 	}
 }
 
-func decode(tokens []token, lab []int, probability []float64) []Span {
+func decode(tokens []token, result []prediction) []Span {
 	var spans []Span
 	current := -1
 	for index, token := range tokens {
 		if token.start == token.end {
 			continue
 		}
-		tag := labels[lab[index]]
+		tag := labels[result[index].label]
 		if tag == "O" {
 			current = -1
 			continue
 		}
 		kind := tag[2:]
 		if tag[0] == 'B' || current < 0 || spans[current].Label != kind {
-			spans = append(spans, Span{token.start, token.end, kind, probability[index]})
+			spans = append(spans, Span{token.start, token.end, kind, result[index].probability})
 			current = len(spans) - 1
 			continue
 		}
 		spans[current].End = token.end
-		spans[current].Score = min(spans[current].Score, probability[index])
+		spans[current].Score = min(spans[current].Score, result[index].probability)
 	}
 	return spans
 }

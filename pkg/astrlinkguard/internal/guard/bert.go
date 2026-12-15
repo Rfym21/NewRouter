@@ -177,34 +177,40 @@ func loadNet(ctx context.Context, model, external []byte) (*net, error) {
 	return nt, nil
 }
 
-func quant(x []float32) (q []uint8, scale float32, zp int32) {
-	lo, hi := rangeOf(x)
-	scale = 1
-	if hi != lo {
-		scale = (hi - lo) / 255
-	}
-	z := min(float32(255), max(float32(0), 0-lo/scale))
-	zp = int32(math.RoundToEven(float64(z)))
-	q = make([]uint8, len(x))
-	for i, v := range x {
-		r := int32(math.RoundToEven(float64(v/scale))) + zp
-		q[i] = uint8(min(255, max(0, r)))
-	}
-	return q, scale, zp
+type quantRow struct {
+	scale float32
+	zero  int32
+	sum   int32
 }
 
-func (m *qmat) matmul(ctx context.Context, x []float32, rows, t int) ([]float32, error) {
-	q, xs, xz := quant(x)
-	s := make([]int8, len(q))
-	xsum := make([]int32, rows)
-	for r := 0; r < rows; r++ {
-		var sum int32
-		for i, v := range q[r*m.k : r*m.k+m.k] {
-			sum += int32(v)
-			s[r*m.k+i] = int8(int32(v) - 128)
+func quant(input []float32, lengths []int, width int) ([]int8, []quantRow) {
+	values := make([]int8, len(input))
+	rows := make([]quantRow, len(input)/width)
+	start := 0
+	for _, length := range lengths {
+		low, high := rangeOf(input[start*width : (start+length)*width])
+		scale := float32(1)
+		if high != low {
+			scale = (high - low) / 255
 		}
-		xsum[r] = sum
+		zero := int32(math.RoundToEven(float64(min(float32(255), max(float32(0), -low/scale)))))
+		for index := start; index < start+length; index++ {
+			var sum int32
+			for column, value := range input[index*width : (index+1)*width] {
+				adjusted := min(255, max(0, int32(math.RoundToEven(float64(value/scale)))+zero))
+				sum += adjusted
+				values[index*width+column] = int8(adjusted - 128)
+			}
+			rows[index] = quantRow{scale, zero, sum}
+		}
+		start += length
 	}
+	return values, rows
+}
+
+func (m *qmat) matmul(ctx context.Context, x []float32, lengths []int, t int) ([]float32, error) {
+	s, factors := quant(x, lengths, m.k)
+	rows := len(factors)
 	out := make([]float32, rows*m.n)
 	groups := (m.n + 3) / 4
 	parallel(t, groups, func(g0, g1 int) {
@@ -224,11 +230,12 @@ func (m *qmat) matmul(ctx context.Context, x []float32, rows, t int) ([]float32,
 						acc[j] = dot(a, m.w[(c0+j)*m.k:(c0+j+1)*m.k])
 					}
 				}
+				factor := factors[r]
 				for j := 0; j < nc; j++ {
 					c := c0 + j
 					wz := m.zp[c]
-					v := acc[j] + 128*m.sum[c] - wz*xsum[r] - xz*m.sum[c] + int32(m.k)*xz*wz
-					out[r*m.n+c] = float32(v) * (xs * m.scale[c])
+					v := acc[j] + (128-factor.zero)*m.sum[c] + (int32(m.k)*factor.zero-factor.sum)*wz
+					out[r*m.n+c] = float32(v) * (factor.scale * m.scale[c])
 				}
 			}
 		}
@@ -278,32 +285,29 @@ func layerNorm(x []float32, rows int, w, b []float32) {
 	}
 }
 
-func (nt *net) logits(ctx context.Context, ids []int, procs int) ([]float32, error) {
-	return nt.encode(ctx, nt.embed(ids, 0), len(ids), procs)
-}
-
-func (nt *net) embed(ids []int, rows int) []float32 {
-	n := len(ids)
-	x := make([]float32, max(n, rows)*hidden)
-	for t, id := range ids {
-		row := x[t*hidden : t*hidden+hidden]
-		w := nt.word[id*hidden : id*hidden+hidden]
-		p := nt.pos[int(nt.posIDs[t])*hidden:]
-		for i := range row {
-			row[i] = (float32(int32(w[i])-nt.wordZP[i])*nt.wordScale[i] + nt.typ[i]) + p[i]
+func (nt *net) logits(ctx context.Context, ids, lengths []int, procs int) ([]float32, error) {
+	x := make([]float32, len(ids)*hidden)
+	start := 0
+	for _, length := range lengths {
+		for position, id := range ids[start : start+length] {
+			offset := (start + position) * hidden
+			row := x[offset : offset+hidden]
+			word := nt.word[id*hidden : id*hidden+hidden]
+			location := nt.pos[int(nt.posIDs[position])*hidden:]
+			for index := range row {
+				row[index] = (float32(int32(word[index])-nt.wordZP[index])*nt.wordScale[index] + nt.typ[index]) + location[index]
+			}
 		}
+		start += length
 	}
+	n := len(ids)
 	layerNorm(x, n, nt.embLNw, nt.embLNb)
-	return x
-}
-
-func (nt *net) encode(ctx context.Context, x []float32, n, procs int) ([]float32, error) {
 	for i := range nt.layers {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
 		l := &nt.layers[i]
-		qkv, err := l.qkv.matmul(ctx, x, n, procs)
+		qkv, err := l.qkv.matmul(ctx, x, lengths, procs)
 		if err != nil {
 			return nil, err
 		}
@@ -313,17 +317,22 @@ func (nt *net) encode(ctx context.Context, x []float32, n, procs int) ([]float32
 				row[i] += b
 			}
 		}
-		attentionOutput, err := attention(ctx, qkv, n, procs)
-		if err != nil {
-			return nil, err
+		attentionOutput := make([]float32, n*hidden)
+		start := 0
+		for _, length := range lengths {
+			end := start + length*hidden
+			if err := attention(ctx, qkv[start*3:end*3], attentionOutput[start:end], length, procs); err != nil {
+				return nil, err
+			}
+			start = end
 		}
-		a, err := l.attnOut.matmul(ctx, attentionOutput, n, procs)
+		a, err := l.attnOut.matmul(ctx, attentionOutput, lengths, procs)
 		if err != nil {
 			return nil, err
 		}
 		skipNorm(a, x, n, l.attnBias, l.ln1w, l.ln1b)
 		x = a
-		h, err := l.up.matmul(ctx, x, n, procs)
+		h, err := l.up.matmul(ctx, x, lengths, procs)
 		if err != nil {
 			return nil, err
 		}
@@ -331,14 +340,14 @@ func (nt *net) encode(ctx context.Context, x []float32, n, procs int) ([]float32
 			row := h[t*inter : t*inter+inter]
 			geluRow(row, l.upBias, l.smooth)
 		}
-		o, err := l.down.matmul(ctx, h, n, procs)
+		o, err := l.down.matmul(ctx, h, lengths, procs)
 		if err != nil {
 			return nil, err
 		}
 		skipNorm(o, x, n, l.downBias, l.ln2w, l.ln2b)
 		x = o
 	}
-	out, err := nt.cls.matmul(ctx, x, n, procs)
+	out, err := nt.cls.matmul(ctx, x, lengths, procs)
 	if err != nil {
 		return nil, err
 	}
@@ -362,10 +371,9 @@ func skipNorm(out, skip []float32, rows int, bias, w, b []float32) {
 	layerNorm(out, rows, w, b)
 }
 
-func attention(ctx context.Context, qkv []float32, n, procs int) ([]float32, error) {
+func attention(ctx context.Context, qkv, out []float32, n, procs int) error {
 	const d = hidden / heads
 	scale := float32(1 / math.Sqrt(d))
-	out := make([]float32, n*hidden)
 	np := (n + 15) &^ 15
 	q := make([]float32, heads*n*d)
 	kt := make([]float32, heads*d*np)
@@ -409,5 +417,5 @@ func attention(ctx context.Context, qkv []float32, n, procs int) ([]float32, err
 			copy(out[t*hidden+h*d:t*hidden+h*d+d], c[:])
 		}
 	})
-	return out, ctx.Err()
+	return ctx.Err()
 }

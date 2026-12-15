@@ -142,6 +142,9 @@ func (s *SocketResponse) Terminal(message []byte) []byte {
 		if last != nil {
 			message = last
 		}
+		if w.check.plan.useMemory && w.check.ctx.Err() == nil && gjson.GetBytes(message, "type").Str == "response.completed" && !failedRedactionReply(message) {
+			w.check.plan.rememberReply(w.check.call.Attempt)
+		}
 	}
 	if s.capture != nil && !s.capture.manual.Load() {
 		s.capture.event(message)

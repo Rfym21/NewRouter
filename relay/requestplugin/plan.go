@@ -16,7 +16,6 @@ import (
 	"github.com/MoeForge/moego/regexp"
 	"github.com/tidwall/gjson"
 	"new-router/common"
-	"new-router/pkg/astrlinkguard"
 	"new-router/pkg/jsplugin"
 	"new-router/pkg/requestpatch"
 	relaycommon "new-router/relay/common"
@@ -102,8 +101,13 @@ type Plan struct {
 	// plugin declares now.
 	scopes         map[string][]*request_plugin_setting.Scope
 	redactor       *jsplugin.LoadedPlugin
+	useMemory      bool
+	redactSession  string
+	redactImages   map[string]map[[32]byte]bool
+	dryRun         bool
 	restoreMu      sync.RWMutex
 	restoreValues  map[string]placeholderEntry
+	restoreShapes  shapeIndex
 	restoreBytes   int
 	omitReportBody bool
 }
@@ -210,6 +214,7 @@ func newPlanOf(instances []request_plugin_setting.Instance) *Plan {
 		plan.replies = plan.replies || slices.Contains(plugin.TransformHooks(), jsplugin.ReplyHook)
 		if instance.Plugin == "newrouter-redact" && jsplugin.DefaultRegistry.IsFactory(plugin) {
 			plan.redactor = plugin
+			plan.useMemory = plan.useMemory || gjson.GetBytes(instance.Config, "sessionMemory").Bool()
 		}
 	}
 	return plan
@@ -405,7 +410,7 @@ func (p *Plan) Run(ctx context.Context, call Call) Outcome {
 	if p.redactor != nil && call.Stage == StageIngress && call.Late {
 		p.clearLatePlaceholders(call.Attempt)
 	}
-	var pending map[string]string
+	var pending map[string]placeholderEntry
 	var lastRedaction int
 	outcome := Outcome{Body: call.Body, Headers: call.Headers}
 	channelID := call.ChannelID
@@ -439,7 +444,14 @@ func (p *Plan) Run(ctx context.Context, call Call) Outcome {
 		step := Step{RequestPluginStep: relaycommon.RequestPluginStep{Instance: instance.ID, Name: instance.Name, Plugin: instance.Plugin, Version: plugin.Meta.Version, Stage: call.Stage}}
 		entry := relaycommon.RequestPluginRecord{Plugin: instance.Plugin, Name: pluginName(plugin.Meta), Stage: call.Stage}
 		body := outcome.Body
+		var elapsed time.Duration
 		if plugin == p.redactor && call.Stage == StageIngress {
+			stepIndex := len(outcome.Steps)
+			defer func() {
+				if stepIndex < len(outcome.Steps) {
+					redactionStats.observe(outcome.Steps[stepIndex].RequestPluginStep, elapsed)
+				}
+			}()
 			if call.Late || outcome.Body == nil {
 				p.omitReportBody = true
 			}
@@ -455,7 +467,7 @@ func (p *Plan) Run(ctx context.Context, call Call) Outcome {
 				}
 			}
 			if pending == nil {
-				pending = make(map[string]string)
+				pending = make(map[string]placeholderEntry)
 			}
 			lastRedaction = len(outcome.Steps)
 		}
@@ -467,7 +479,8 @@ func (p *Plan) Run(ctx context.Context, call Call) Outcome {
 		}
 		started := time.Now()
 		next, class, err := p.runInstance(ctx, call, instance, plugin, body, outcome.Headers, pending)
-		step.DurationMS = time.Since(started).Milliseconds()
+		elapsed = time.Since(started)
+		step.DurationMS = elapsed.Milliseconds()
 		for _, finding := range next.findings {
 			step.Findings = append(step.Findings, relaycommon.RequestPluginFinding{Rule: finding.Rule, Category: finding.Category, Count: finding.Count})
 		}
@@ -534,7 +547,7 @@ type change struct {
 
 // runInstance calls one instance on body and checks its effects. The error
 // class names the failure for the audit.
-func (p *Plan) runInstance(ctx context.Context, call Call, instance *request_plugin_setting.Instance, plugin *jsplugin.LoadedPlugin, body []byte, headers []requestpatch.Effect, pending map[string]string) (change, string, error) {
+func (p *Plan) runInstance(ctx context.Context, call Call, instance *request_plugin_setting.Instance, plugin *jsplugin.LoadedPlugin, body []byte, headers []requestpatch.Effect, pending map[string]placeholderEntry) (change, string, error) {
 	view, media := body, []inlineMedia(nil)
 	if call.form == nil {
 		view, media = scanMedia(body)
@@ -578,22 +591,18 @@ func (p *Plan) runInstance(ctx context.Context, call Call, instance *request_plu
 		Client:       call.Client,
 		Media:        attachments,
 	}
-	if privacyPlugin && call.Stage == StageIngress {
+	var images *redactionImages
+	if privacyPlugin {
 		guardCtx, cancel := context.WithTimeout(hookCtx, jsplugin.DefaultCallTimeout)
 		defer cancel()
 		hookCtx = guardCtx
-		transformContext.Placeholder = func(kind, value string) (string, error) {
-			return p.placeholder(kind, value, call, instance.ID, pending)
+		if err := p.configureRedaction(guardCtx, &transformContext, call, pending); err != nil {
+			return change{}, errorGuard, err
 		}
-		transformContext.AstrLinkGuard = func(text string) ([]jsplugin.GuardSpan, error) {
-			spans, err := astrlinkguard.Find(guardCtx, text)
-			if errors.Is(err, astrlinkguard.ErrNotInstalled) {
-				return nil, nil
-			}
-			if err != nil {
-				return nil, err
-			}
-			return guardUTF16(text, spans), nil
+		var err error
+		images, err = p.configureRedactionImages(guardCtx, &transformContext, call, media, attachments)
+		if err != nil {
+			return change{}, errorGuard, err
 		}
 	}
 	result, err := plugin.CallTransform(hookCtx, transformContext, request)
@@ -620,8 +629,15 @@ func (p *Plan) runInstance(ctx context.Context, call Call, instance *request_plu
 		next.reject = &result
 		return next, "", nil
 	}
-	if len(result.Effects) == 0 {
+	mediaOps, err := images.operations()
+	if err != nil {
+		return change{}, errorGuard, err
+	}
+	if len(result.Effects) == 0 && len(mediaOps) == 0 {
 		return next, "", nil
+	}
+	if len(result.Effects) == 0 {
+		result.Effects = []byte("[]")
 	}
 	// Decoding refuses an effect the stage does not allow.
 	effects, err := requestpatch.DecodeTransformEffects(result.Effects, stageEffects[call.Stage]...)
@@ -631,15 +647,14 @@ func (p *Plan) runInstance(ctx context.Context, call Call, instance *request_plu
 	if err != nil {
 		return change{}, errorInvalidEffect, err
 	}
-	if privacyPlugin && call.Body == nil && len(effects) != 0 {
+	if privacyPlugin && call.Body == nil && len(effects)+len(mediaOps) != 0 {
 		next.reject = &jsplugin.TransformResult{Action: "reject", Code: "redaction_read_only"}
 		next.record.Notice = nil
 		return next, "", nil
 	}
-	next.effects = len(effects)
+	next.effects = len(effects) + len(mediaOps)
 	// mediaOps are the json.patch operations of media.reencode and
 	// media.text effects.
-	var mediaOps []requestpatch.Operation
 	var rewritten []int
 	var patches []requestpatch.Effect
 	refused := false

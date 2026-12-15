@@ -799,9 +799,11 @@ type replyWriter struct {
 	stepAt   int
 	// chunk is the last Chat Completions chunk, for the chunks the host
 	// writes.
-	chunk   gjson.Result
-	capture *responseCapture
-	restore *streamRestorer
+	chunk          gjson.Result
+	capture        *responseCapture
+	restore        *streamRestorer
+	memoryFailed   bool
+	memoryComplete bool
 }
 
 // replyEvent is a stream event waiting for its text.
@@ -974,7 +976,10 @@ func (w *replyWriter) finishWhole() {
 		w.ResponseWriter.Header().Set("Content-Length", strconv.Itoa(len(answer)))
 	}
 	w.ResponseWriter.WriteHeader(status)
-	_, _ = w.ResponseWriter.Write(answer)
+	written, err := w.ResponseWriter.Write(answer)
+	if err == nil && written == len(answer) && w.restore != nil && w.check.plan.useMemory && w.check.ctx.Err() == nil && gjson.ValidBytes(body) && !failedRedactionReply(body) {
+		w.check.plan.rememberReply(w.check.call.Attempt)
+	}
 }
 
 // stopError is the error the client gets for the stop, and logs a failure.
@@ -1057,6 +1062,9 @@ func parseReplyEvent(block []byte) *replyEvent {
 
 func (w *replyWriter) event(block []byte) {
 	event := parseReplyEvent(block)
+	if w.check.plan.useMemory && !w.memoryFailed {
+		w.trackRedactionEvent(event)
+	}
 	// A comment or a ping carries nothing to keep in order. An empty line in
 	// lines stands for the data lines.
 	if event.data == nil && !slices.ContainsFunc(event.lines, func(line string) bool { return !strings.HasPrefix(line, ":") }) {
@@ -1182,7 +1190,9 @@ func (w *replyWriter) out(data []byte) {
 		w.socket(data)
 		return
 	}
-	_, _ = w.ResponseWriter.Write(data)
+	if written, err := w.ResponseWriter.Write(data); err != nil || written != len(data) {
+		w.memoryFailed = true
+	}
 }
 
 // eventFields reads the text of a stream event in the client's format: delta
@@ -1585,6 +1595,9 @@ func (w *replyWriter) endStream() {
 		w.releaseOut()
 	}
 	w.flushRestores()
+	if w.restore != nil && w.socket == nil && w.memoryComplete && !w.memoryFailed && w.check.ctx.Err() == nil {
+		w.check.plan.rememberReply(w.check.call.Attempt)
+	}
 	if len(w.buffer) > 0 {
 		w.out(w.buffer)
 		w.buffer = nil

@@ -2,8 +2,6 @@ package requestplugin
 
 import (
 	"bytes"
-	"regexp"
-	"strings"
 
 	"github.com/tidwall/gjson"
 	"github.com/tidwall/sjson"
@@ -28,26 +26,11 @@ type restoreFrame struct {
 }
 
 type restoreTail struct {
-	frame  *restoreFrame
-	path   string
-	prefix string
-	tail   string
-}
-
-var partialToken = regexp.MustCompile(`^\{\{NR_[A-Z][A-Z0-9_]{0,23}(_[0-9a-f]{0,16}|_[0-9a-f]{16}\})?$`)
-
-func placeholderTail(text string) string {
-	suffix := text[max(0, len(text)-48):]
-	if start := strings.LastIndex(suffix, "{{"); start >= 0 {
-		candidate := suffix[start:]
-		if strings.HasPrefix("{{NR_", candidate) || partialToken.MatchString(candidate) {
-			return candidate
-		}
-	}
-	if strings.HasSuffix(text, "{") {
-		return "{"
-	}
-	return ""
+	frame   *restoreFrame
+	path    string
+	prefix  string
+	tail    string
+	escaped bool
 }
 
 func (writer *replyWriter) restoring() bool {
@@ -87,7 +70,7 @@ func (writer *replyWriter) deliver(event *replyEvent, data []byte) {
 	}
 	restore := writer.restore
 	frame := &restoreFrame{event: event, data: data}
-	if (len(restore.tails) != 0 || bytes.ContainsAny(data, "{\\")) && gjson.ValidBytes(data) {
+	if (len(restore.tails) != 0 || bytes.ContainsAny(data, "{\\%&Nn") || restore.plan.hasShapes()) && gjson.ValidBytes(data) {
 		for _, field := range restoreFields(writer.format, data, true) {
 			restore.field(frame, field)
 		}
@@ -117,11 +100,7 @@ func (restore *streamRestorer) field(frame *restoreFrame, field restoreField) {
 	if continuing {
 		text = previous.tail + text
 	}
-	var tail string
-	if field.lane != "" {
-		tail = placeholderTail(text)
-	}
-	prefix := restore.text(text[:len(text)-len(tail)], field.escaped)
+	prefix, tail := restore.replace(text, field.escaped, field.lane != "")
 	if continuing {
 		changed, err := sjson.SetBytes(previous.frame.data, previous.path, previous.prefix)
 		if err != nil {
@@ -141,12 +120,19 @@ func (restore *streamRestorer) field(frame *restoreFrame, field restoreField) {
 	}
 	if tail != "" {
 		frame.waiting++
-		restore.tails[field.lane] = restoreTail{frame: frame, path: field.path, prefix: prefix, tail: tail}
+		restore.tails[field.lane] = restoreTail{frame: frame, path: field.path, prefix: prefix, tail: tail, escaped: field.escaped}
 	}
 }
 
 func (writer *replyWriter) flushRestores() {
 	if restore := writer.restore; restore != nil {
+		for _, pending := range restore.tails {
+			if final := restore.text(pending.tail, pending.escaped); final != pending.tail {
+				if changed, err := sjson.SetBytes(pending.frame.data, pending.path, pending.prefix+final); err == nil {
+					pending.frame.data = changed
+				}
+			}
+		}
 		for _, frame := range restore.queue {
 			writer.out(frame.event.render(frame.data, writer.socket != nil))
 		}

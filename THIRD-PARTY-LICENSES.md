@@ -168,7 +168,9 @@ Transitive dependencies should be audited before a final external release.
 
 The CPU inference code in `pkg/astrlinkguard/internal/guard` is adapted from
 `github.com/yetone/magpie/internal/pii/guard` at commit
-`05f6fd423bc5bb6f1f957a3728f29c34f7ccab53`.
+`05f6fd423bc5bb6f1f957a3728f29c34f7ccab53`. The amd64 AVX2 and arm64 SDOT
+SIMD kernels are adapted from the same MIT-licensed [Magpie Guard implementation](https://github.com/yetone/magpie/tree/c670e1db198a9a29e33104ee27ffa0ce945587bb/internal/pii/guard)
+at commit `c670e1db198a9a29e33104ee27ffa0ce945587bb`.
 Copyright (c) 2026 yetone. Licensed under MIT, reproduced below and in
 `pkg/astrlinkguard/LICENSE`.
 
@@ -191,6 +193,20 @@ google/eng-practices ([CC BY 3.0](https://creativecommons.org/licenses/by/3.0/))
 It also contains data derived from Django (BSD-3-Clause). The Django project
 and its contributors do not endorse this model. See the [model authors' notices
 and data sources](https://huggingface.co/QuantumNous/astrlink-guard/tree/7216b6a3b897ef903d4b1ba367ae6fb95b0fa5e4/licenses).
+
+## PP-OCRv6 attribution
+
+The CPU inference code in `pkg/ppocr/internal/ppocr` adapts
+[`github.com/yetone/magpie/internal/ppocr`](https://github.com/yetone/magpie/tree/c670e1db198a9a29e33104ee27ffa0ce945587bb/internal/ppocr).
+Copyright (c) 2026 yetone. The MIT license is reproduced below and in
+`pkg/ppocr/LICENSE`. NewRouter uses line-level recognition, bounds the
+work per image and checks for cancellation during inference.
+
+PaddlePaddle's [PP-OCRv6 small detection model](https://huggingface.co/PaddlePaddle/PP-OCRv6_small_det_onnx/tree/28fe5895c24fd108c19eb3e8479f4ab385fbfc62)
+and [PP-OCRv6 small recognition model and dictionary](https://huggingface.co/PaddlePaddle/PP-OCRv6_small_rec_onnx/tree/b8f84f0b80c529de40b4fbb3544b84fa7233a513)
+are distributed unmodified under Apache-2.0. The release includes the
+license alongside the weights in `pp-ocr/LICENSE-Apache-2.0.txt`.
+The pinned revisions and SHA-256 digests are in `scripts/install-ppocr.sh`.
 
 ## License Texts
 

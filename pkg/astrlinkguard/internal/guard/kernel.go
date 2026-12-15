@@ -6,8 +6,14 @@ package guard
 
 import "math"
 
+var vectorDot4 func(input, weights *int8, length int, output *[4]int32)
+
 func dot4(a, b []int8, out *[4]int32) {
 	k := len(a)
+	if vectorDot4 != nil && k != 0 && k%32 == 0 && k <= len(b)/4 {
+		vectorDot4(&a[0], &b[0], k, out)
+		return
+	}
 	for j := range out {
 		out[j] = dot(a, b[j*k:j*k+k])
 	}

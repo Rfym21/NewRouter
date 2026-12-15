@@ -194,8 +194,16 @@ type TransformContext struct {
 	Media MediaSource `json:"-"`
 	// Placeholder and AstrLinkGuard are host-provided capabilities for the
 	// NewRouter built-in privacy plugin. They are never serialized into ctx.
-	Placeholder   func(kind, value string) (string, error) `json:"-"`
-	AstrLinkGuard func(text string) ([]GuardSpan, error)   `json:"-"`
+	Placeholder      func(kind, value string) (string, error) `json:"-"`
+	ImagePlaceholder func(kind, value string) (string, error) `json:"-"`
+	AstrLinkGuard    func(text string) ([]GuardSpan, error)   `json:"-"`
+	GuardBatch       func([]string) ([][]GuardSpan, error)    `json:"-"`
+	KnownSpans       func(string) []GuardSpan                 `json:"-"`
+	ProtectedSpans   func(string) []GuardSpan                 `json:"-"`
+	OCRLines         func(int) ([]string, error)              `json:"-"`
+	CoverLines       func(int, []int) error                   `json:"-"`
+	ImageSpan        func(int, int, int, int, string) error   `json:"-"`
+	Filtered         func(string)                             `json:"-"`
 	// keywordFields are the plugin's keywords format properties.
 	keywordFields []string
 }

@@ -31,7 +31,10 @@ import { I18nextProvider } from 'react-i18next'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 
 import type { TaskPluginOption } from '@/features/channels/api'
-import type { RequestPluginInstance } from '@/features/task-plugins/types'
+import type {
+  RedactionStats,
+  RequestPluginInstance,
+} from '@/features/task-plugins/types'
 import { api } from '@/lib/api'
 
 import { RequestProcessing } from '..'
@@ -584,6 +587,205 @@ function mockPluginsWithScope(plugin: TaskPluginOption) {
     return original(url, config)
   })
 }
+
+const redactionStats: RedactionStats = {
+  since: 1700000000,
+  checks: 14,
+  rejected: 2,
+  failed: 1,
+  average_ms: 15.75,
+  max_ms: 320,
+  guard_hits: 32,
+  guard_evaluated: 16,
+  restored: 83,
+  history_restored: 17,
+  images: 3,
+  covered_lines: 2,
+  categories: { email: 12 },
+  filtered: { email: 3, private_person: 9 },
+}
+
+const redactionPlugin = {
+  ...filterPlugin,
+  key: 'newrouter-redact',
+  name: 'Magpie bidirectional reversible redaction',
+  name_i18n: { en: 'Magpie bidirectional reversible redaction' },
+}
+
+test('the model confidence field accepts fractional thresholds and enforces bounds', async () => {
+  mockPluginsWithScope({
+    ...redactionPlugin,
+    configSchema: {
+      type: 'object',
+      properties: {
+        modelThreshold: {
+          type: 'number',
+          title: 'Model confidence threshold',
+          minimum: 0.5,
+          maximum: 0.99,
+          default: 0.8,
+        },
+      },
+    },
+  })
+  const put = mockSave()
+  const user = userEvent.setup()
+  renderInstances()
+  await screen.findByText('Block secrets')
+  await user.click(screen.getByRole('button', { name: 'Add' }))
+  await user.click(
+    await screen.findByRole('button', {
+      name: /Magpie bidirectional reversible redaction/,
+    })
+  )
+  const dialog = within(screen.getByRole('dialog'))
+  const threshold = dialog.getByRole('spinbutton', {
+    name: 'Model confidence threshold',
+  })
+  expect(threshold).toHaveValue(0.8)
+  expect(threshold).toBeValid()
+  fireEvent.change(threshold, { target: { value: '0.49' } })
+  expect(threshold).toBeInvalid()
+  fireEvent.change(threshold, { target: { value: '1' } })
+  expect(threshold).toBeInvalid()
+  fireEvent.change(threshold, { target: { value: '0.75' } })
+  expect(threshold).toBeValid()
+  await user.click(dialog.getByRole('button', { name: 'Save' }))
+  await waitFor(() => expect(put).toHaveBeenCalledOnce())
+  const saved = (put.mock.calls[0][1] as { instances: RequestPluginInstance[] })
+    .instances
+  expect(saved.at(-1)?.config.modelThreshold).toBe(0.75)
+})
+
+test('redaction statistics load on demand and refresh filtered-only categories', async () => {
+  mockPluginsWithScope({
+    ...redactionPlugin,
+    configSchema: {
+      type: 'object',
+      properties: {
+        actions: {
+          type: 'array',
+          title: 'Actions',
+          items: {
+            type: 'object',
+            title: 'Action',
+            properties: {
+              category: {
+                type: 'string',
+                title: 'Category',
+                enum: ['email'],
+                enumTitles: [{ en: 'Email addresses', zh: '邮箱地址' }],
+              },
+            },
+          },
+        },
+      },
+    },
+  })
+  const user = userEvent.setup()
+  renderInstances()
+  await screen.findByText('Block secrets')
+  const get = vi.mocked(api.get)
+  const endpoint = '/api/request_plugin/redaction_stats'
+  expect(get.mock.calls.some(([url]) => url === endpoint)).toBe(false)
+  get.mockResolvedValueOnce({ data: { success: true, data: redactionStats } })
+  await user.click(screen.getByRole('button', { name: 'Redaction statistics' }))
+  const panel = within(
+    await screen.findByRole('dialog', { name: 'Redaction statistics' })
+  )
+  expect(get).toHaveBeenCalledWith(endpoint)
+  expect(await panel.findByText('Email addresses')).toBeVisible()
+  expect(panel.getByText('15.75 ms')).toBeVisible()
+  expect(panel.getByText('320 ms')).toBeVisible()
+  expect(panel.getByText('83')).toBeVisible()
+  expect(panel.getByText('17')).toBeVisible()
+  expect(panel.getByText('66.7%')).toBeVisible()
+  expect(
+    panel
+      .getAllByRole('row')
+      .slice(1)
+      .map((row) =>
+        within(row)
+          .getAllByRole('cell')
+          .map((cell) => cell.textContent)
+      )
+  ).toEqual([
+    ['Email addresses', '12', '3'],
+    ['private_person', '0', '9'],
+  ])
+  get.mockResolvedValueOnce({
+    data: {
+      success: true,
+      data: { ...redactionStats, categories: {}, filtered: {} },
+    },
+  })
+  await user.click(panel.getByRole('button', { name: 'Refresh' }))
+  expect(await panel.findByText('No matches found')).toBeVisible()
+  expect(panel.queryByRole('table')).toBeNull()
+})
+
+test('recent checks show outcomes without request content or identities', async () => {
+  mockPluginsWithScope(redactionPlugin)
+  const user = userEvent.setup()
+  renderInstances()
+  await screen.findByText('Block secrets')
+  vi.mocked(api.get).mockResolvedValueOnce({
+    data: {
+      success: true,
+      data: {
+        ...redactionStats,
+        guard_hits: 0,
+        guard_evaluated: 0,
+        recent: [
+          {
+            sequence: 2,
+            time: 1700000002,
+            action: 'reject',
+            matched: 4,
+            elapsed_ms: 12.25,
+          },
+          {
+            sequence: 1,
+            time: 1700000001,
+            action: 'continue',
+            matched: 0,
+            elapsed_ms: 2,
+          },
+        ],
+      },
+    },
+  })
+  await user.click(screen.getByRole('button', { name: 'Redaction statistics' }))
+  const recent = within(
+    await screen.findByRole('table', { name: 'Recent redaction checks' })
+  )
+  expect(recent.getByText('Blocked by redaction policy')).toBeVisible()
+  expect(recent.getByText('12.25 ms')).toBeVisible()
+  expect(recent.getByText('Passed')).toBeVisible()
+  expect(within(screen.getByRole('dialog')).getByText('—')).toBeVisible()
+})
+
+test('redaction statistics recover from a failed request and show an empty node', async () => {
+  mockPluginsWithScope(redactionPlugin)
+  const user = userEvent.setup()
+  renderInstances()
+  await screen.findByText('Block secrets')
+  const get = vi.mocked(api.get)
+  get.mockResolvedValueOnce({
+    data: { success: false, message: 'Node unavailable' },
+  })
+  await user.click(screen.getByRole('button', { name: 'Redaction statistics' }))
+  const panel = within(await screen.findByRole('dialog'))
+  expect(await panel.findByText('Node unavailable')).toBeVisible()
+  get.mockResolvedValueOnce({
+    data: { success: true, data: { ...redactionStats, checks: 0 } },
+  })
+  await user.click(panel.getByRole('button', { name: 'Retry' }))
+  expect(await panel.findByText('No redaction checks yet')).toBeVisible()
+  expect(
+    panel.getByText(`Try a dry run with ${redactionPlugin.name}.`)
+  ).toBeVisible()
+})
 
 test('a plugin with a suggested scope starts on it and saves the scope it shows', async () => {
   mockPluginsWithScope(scopedPlugin)

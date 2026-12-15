@@ -6,6 +6,7 @@ export type UpstreamKind = "vendor" | "new_api";
 /** Host-injected on every driver hook context. With "new_api" the driver uses its own native-route prefix and the host already set Bearer credentials. */
 export interface UpstreamContext {kind: UpstreamKind}
 export type MutableJSON<T> = T extends readonly (infer Item)[] ? MutableJSON<Item>[] : T extends object ? {-readonly [Key in keyof T]: MutableJSON<T[Key]>} : T;
+export interface NewRouterRedactionSpan {start: number; end: number; label: string; score: number}
 export interface HostUtils {
   hasCapability(name: string): boolean;
   /** Returns a JSON value with independent, mutable JS objects and arrays. Limits are 4 MiB of encoded JSON, 32 levels below the root and 32,768 nodes. */
@@ -40,10 +41,17 @@ export interface HostUtils {
   mediaText(ref: string, options?: {maxChars?: number}): {text: string; truncated: boolean} | {unchecked: MediaTextUnchecked} | null;
   /** Stage hooks, reply and report: the distinct keywords of the instance config property field (format "keywords") that text contains, as the list spells them, in the order they end in text, at most 32. Letter case is ignored unless caseSensitive is true. */
   keywords(field: string, text: string, options?: {caseSensitive?: boolean}): string[];
-  /** NewRouter built-in newrouter-redact ingress only: returns a host-held, per-request reversible placeholder. Other plugins cannot obtain the mapping. */
-  placeholder?(kind: string, value: string): string;
-  /** NewRouter built-in newrouter-redact ingress only: local AstrLink Guard spans in UTF-16 code units, [] when installed with no matches, null when not installed. */
-  astrlinkGuard?(text: string): readonly {start: number; end: number; label: string; score: number}[] | null;
+  /** Only the embedded newrouter-redact plugin receives the following capabilities. They are ingress-only except protectedSpans, also available at egress. */
+  placeholder?(kind: string, value: string, format?: "image"): string;
+  /** Local AstrLink Guard spans use half-open UTF-16 ranges. No matches yield an empty array. An unavailable capability or absent default model yields null. */
+  astrlinkGuard?(text: string): readonly NewRouterRedactionSpan[] | null;
+  astrlinkGuardBatch?(texts: readonly string[]): readonly (readonly NewRouterRedactionSpan[])[] | null;
+  knownSpans?(text: string): readonly NewRouterRedactionSpan[];
+  protectedSpans?(text: string): NewRouterRedactionSpan[];
+  ocrLines?(mediaIndex: number): readonly string[] | null;
+  coverLines?(mediaIndex: number, lineIndices: readonly number[]): void;
+  imageSpan?(mediaIndex: number, line: number, start: number, end: number, marker: string): void;
+  filtered?(label: string): void;
 }
 /** A file of the request. ref ("[media:N]") names inline media and form files, size is then its decoded size in bytes; a file the request names by file id, file URL or remote URL has none, and url holds its URL when the body gives one. path is its JSON Pointer in req.body, or the field name of a form file. rewritable marks a text file of the JSON body that media.text can rewrite. mime is "" when the request does not say. */
 export interface Attachment {ref?: string; kind: AttachmentKind; mime: string; size?: number; filename?: string; url?: string; path: string; rewritable?: true}

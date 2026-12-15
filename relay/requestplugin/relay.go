@@ -79,10 +79,17 @@ func (p *Plan) ingress(c *gin.Context, format types.RelayFormat, model string) (
 	channelID := common.GetContextKeyInt(c, constant.ContextKeyChannelId)
 	p.SetChannel(channelID)
 	p.capture(c, group, model, 0, nil)
-	if len(p.scope(StageIngress, group, model, 0, nil)) == 0 {
+	inScope := len(p.scope(StageIngress, group, model, 0, nil)) != 0
+	if !inScope && !p.useMemory {
 		return false, nil, nil, nil
 	}
 	read := readStageBody(c)
+	if p.useMemory && p.redactSession == "" {
+		p.redactSession = redactionSession(c.Request, read.body)
+	}
+	if !inScope {
+		return false, nil, nil, nil
+	}
 	user, token := requester(c)
 	outcome := p.Run(c.Request.Context(), Call{
 		Stage:     StageIngress,
@@ -687,6 +694,7 @@ func DryRun(ctx context.Context, input DryRunInput) DryRunResult {
 	if plan == nil {
 		return result
 	}
+	plan.dryRun = true
 	call := Call{Format: input.Format, Path: input.Path, Model: input.Model, UpstreamModel: input.Model, Group: input.Group, User: input.User, Client: input.Client, Stream: input.Stream, Body: input.Body}
 	stages := append([]struct {
 		stage string

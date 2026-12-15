@@ -1,5 +1,5 @@
-const DEFAULT_CATEGORIES = ["api_key", "password", "private_key", "email", "phone", "id_card", "bank_card"];
-const CATEGORIES = [...DEFAULT_CATEGORIES, "ipv4"];
+const DEFAULT_CATEGORIES = ["api_key", "password", "private_key", "email", "phone", "id_card", "bank_card", "ssn", "birthday", "serial"];
+const CATEGORIES = [...DEFAULT_CATEGORIES, "ipv4", "ipv6", "mac", "passport", "iban", "home", "userhost", "bucket", "zh_name"];
 const TITLES = [
   { en: "API keys and tokens", zh: "API 密钥和令牌" },
   { en: "Passwords and connection strings", zh: "密码与连接串" },
@@ -8,7 +8,18 @@ const TITLES = [
   { en: "Phone numbers", zh: "电话号码" },
   { en: "ID card numbers", zh: "身份证号" },
   { en: "Bank card numbers", zh: "银行卡号" },
+  { en: "US Social Security numbers", zh: "美国社会保障号" },
+  { en: "Labeled dates of birth", zh: "带提示词的出生日期" },
+  { en: "Device serial numbers", zh: "设备序列号" },
   { en: "IPv4 addresses", zh: "IPv4 地址" },
+  { en: "IPv6 addresses", zh: "IPv6 地址" },
+  { en: "MAC addresses", zh: "MAC 地址" },
+  { en: "Passport numbers", zh: "护照号码" },
+  { en: "International bank account numbers (IBAN)", zh: "国际银行账户号码 (IBAN)" },
+  { en: "Usernames in home directory paths", zh: "主目录路径中的用户名" },
+  { en: "Hostnames and user@host pairs", zh: "主机名和用户@主机" },
+  { en: "Cloud storage bucket names", zh: "云存储桶名称" },
+  { en: "Chinese names with a title or role", zh: "带称谓或身份提示的中文姓名" },
 ];
 const DEFAULT_MODEL_CATEGORIES = ["private_person", "private_address", "private_date", "email", "phone", "account", "payment_card", "common_secret"];
 const MODEL_CATEGORIES = [...DEFAULT_MODEL_CATEGORIES, "ip_address", "url"];
@@ -40,10 +51,10 @@ const ACTION = {
 export const meta = {
   apiVersion: 1,
   key: "newrouter-redact",
-  name: { en: "NewRouter reversible redaction", zh: "NewRouter 可逆脱敏" },
+  name: { en: "Magpie bidirectional reversible redaction", zh: "Magpie 双向可逆脱敏", "zh-TW": "Magpie 雙向可逆脫敏" },
   description: {
-    en: "Uses local AstrLink Guard and rules to mask request text and restore placeholders in replies and tool calls for this request",
-    zh: "使用本地 AstrLink Guard 模型与规则替换敏感文本，在本次请求的回复和工具调用中还原占位符",
+    en: "Uses local AstrLink Guard and rules to mask sensitive text and restore it in replies and tool calls. Optional local OCR covers sensitive image regions.",
+    zh: "使用本地 AstrLink Guard 和规则替换敏感文本，在回复和工具调用中还原。可选用本地 OCR 遮盖图片中的敏感区域。",
   },
   version: "1.0.0",
   author: { name: "NewRouter" },
@@ -65,6 +76,24 @@ export const meta = {
           { en: "Rules only", zh: "仅使用规则" },
         ],
       },
+      modelThreshold: {
+        type: "number",
+        title: { en: "Model confidence threshold", zh: "模型置信度阈值" },
+        description: { en: "Lower values catch more candidates and can increase false positives", zh: "降低阈值可识别更多候选内容，也可能增加误报" },
+        minimum: 0.5,
+        maximum: 0.99,
+        default: 0.8,
+        visibleWhen: { model: ["required", "auto"] },
+      },
+      contextFilter: {
+        type: "boolean",
+        title: { en: "Filter false positives using context", zh: "按上下文过滤误报" },
+        description: {
+          en: "Skips common sample assignments and variable references. Also filters model candidates in code, logs, paths and common Chinese words.",
+          zh: "跳过常见示例赋值和变量引用，并过滤代码、日志、路径和中文常用词中的模型误报。",
+        },
+        default: true,
+      },
       modelCategories: {
         type: "array",
         title: { en: "Model labels", zh: "模型识别类型" },
@@ -76,7 +105,10 @@ export const meta = {
       categories: {
         type: "array",
         title: { en: "Built-in rules", zh: "内置规则" },
-        description: { en: "IPv4 is off by default to avoid matching version numbers", zh: "IPv4 默认关闭，以免误匹配版本号" },
+        description: {
+          en: "Select additional rules for network, identity and storage data. Chinese name cues supplement the model and can also run in rules-only mode.",
+          zh: "可增选网络、证件、存储等规则。中文姓名提示默认辅助模型识别，勾选后在仅规则模式下也生效。",
+        },
         default: DEFAULT_CATEGORIES,
         uniqueItems: true,
         items: { type: "string", title: { en: "Type", zh: "类型" }, enum: CATEGORIES, enumTitles: TITLES },
@@ -156,12 +188,49 @@ export const meta = {
           },
         },
       },
+      sessionMemory: {
+        type: "boolean",
+        title: { en: "Remember sensitive values across turns", zh: "跨轮记忆敏感值" },
+        description: {
+          en: "Keeps original values in memory for recognition and restoration only with an explicit session ID, isolated by user, token and instance.",
+          zh: "有明确会话标识时，在内存中保留原值供后续轮次识别和还原。按用户、令牌和插件实例隔离。",
+        },
+        default: false,
+      },
+      preserveKeyFormat: {
+        type: "boolean",
+        title: { en: "Preserve key format", zh: "保持密钥格式" },
+        description: {
+          en: "Uses a synthetic value with the same format for eligible keys. This reveals some structure, including length.",
+          zh: "对符合条件的密钥生成同格式的虚构值。上游可见长度等部分结构信息。",
+        },
+        default: false,
+      },
+      imageOCR: {
+        type: "boolean",
+        title: { en: "Read images with PP-OCRv6", zh: "PP-OCRv6 图片脱敏" },
+        description: {
+          en: "Covers matching lines by default. Remote or unreadable images block the request.",
+          zh: "本地识别内嵌图片，默认遮盖命中整行。远程或无法读取的图片会拦截请求。",
+        },
+        default: false,
+      },
+      imageMarkers: {
+        type: "boolean",
+        title: { en: "Replace image text with markers", zh: "图片局部替换并还原文字" },
+        description: {
+          en: "Draws markers for text replies. Uncertain word boundaries trigger whole-line masking. Small regions may only show a black bar. Original pixels cannot be restored.",
+          zh: "绘制可在文字回复中还原的标记。词间边界不明确时遮盖整行，空间不足时只显示黑条。图片原像素无法恢复。",
+        },
+        visibleWhen: { imageOCR: [true] },
+        default: false,
+      },
       strictAttachments: {
         type: "boolean",
         title: { en: "Block unchecked attachments", zh: "拦截无法完整检查的附件" },
         description: {
-          en: "Rejects images, remote files, unreadable and truncated documents. Sensitive text in a file that cannot be rewritten always blocks the request",
-          zh: "拒绝图片、远程文件、不可读或被截断的文档。无法改写的文件命中替换规则时始终拦截",
+          en: "Rejects unchecked images, remote files, unreadable and truncated documents. Sensitive text in a file that cannot be rewritten always blocks the request",
+          zh: "拒绝未检查的图片、远程文件、不可读或被截断的文档。无法改写的文件命中替换规则时始终拦截",
         },
         default: false,
       },
@@ -201,6 +270,58 @@ function validCard(value) {
   return sum % 10 === 0;
 }
 
+function validIBAN(value) {
+  const code = value.replace(/ /g, "").toUpperCase();
+  let remainder = 0;
+  for (const letter of code.slice(4) + code.slice(0, 4)) {
+    const digit = parseInt(letter, 36);
+    remainder = (remainder * (digit < 10 ? 10 : 100) + digit) % 97;
+  }
+  return remainder === 1;
+}
+
+function validIPv6(value) {
+  if (value.includes(":::") || value === "::" || value === "::1") return false;
+  const halves = value.split("::");
+  const groups = value.split(":").filter(Boolean).length;
+  if (halves.length === 1) return groups === 8 && !value.startsWith(":") && !value.endsWith(":");
+  return halves.length === 2 && groups < 8 && !halves[0].startsWith(":") && !halves[1].endsWith(":");
+}
+
+const VERSION_CUE = /(?:\b(?:version|release|build|ver)|版本号?)\s*[:：=]?\s*v?$/i;
+
+function validSSN(value, before) {
+  if (!/[- ]/.test(value) && !/(?:\bssn|\bsocial[ _-]?security(?:[ _-]?(?:number|no\.?))?|社保号|社会保障号)\s*["']?\s*[:：=#]?\s*["']?$/i.test(before))
+    return false;
+  const digits = value.replace(/[ -]/g, "");
+  return !/^(?:000|666|9|\d{3}00|\d{5}0000|(\d)\1{8}$|123456789$|078051120$|219099999$)/.test(digits);
+}
+
+function validBirthday(value, before) {
+  if (!/(?:\b(?:dob|birth[ _-]?(?:day|date)|date[ _-]?of[ _-]?birth)|生日|出生日期|出生年月日)\s*["']?\s*(?:is|为|是|[:：=])?\s*["']?$/i.test(before))
+    return false;
+  const parts = value.split(/[-/.年月日]/).map(Number);
+  const [year, month, day] = parts[0] > 99 ? parts : [parts[2], parts[0], parts[1]];
+  const leap = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
+  return day > 0 && day <= [0, 31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][month];
+}
+
+function pathSecret(value, before, contextFilter) {
+  if (!/[0-9]/.test(value) || !/[a-z]/i.test(value) || /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value)) return false;
+  if (contextFilter && !/\/(?:tokens?|keys?|secrets?|hooks?|webhooks?|auth|reset)$/i.test(before)) {
+    const words = value.split(/[-_]/);
+    if (words.every((word) => /^(?:[a-z]+|v?\d{1,4})$/.test(word)) && words.filter((word) => /^[a-z]{2,}$/.test(word)).length >= 3) return false;
+  }
+  const frequencies = new Map();
+  for (const letter of value) frequencies.set(letter, (frequencies.get(letter) || 0) + 1);
+  let entropy = 0;
+  for (const count of frequencies.values()) {
+    const ratio = count / value.length;
+    entropy -= ratio * Math.log2(ratio);
+  }
+  return entropy >= 3.5;
+}
+
 const BUILTINS = [
   { category: "private_key", regex: /-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----[\s\S]+?-----END (?:[A-Z0-9]+ )*PRIVATE KEY-----/g },
   {
@@ -209,6 +330,18 @@ const BUILTINS = [
       /\b(?:(?:sk-|gh[opsur]_|github_pat_|glpat-|hf_|gsk_|xai-|npm_|xox[abposr]-)[A-Za-z0-9_-]{16,}|(?:AKIA|ASIA)[A-Z0-9]{16}|AIza[\w-]{35}|eyJ[\w-]{6,}\.[\w-]{6,}\.[\w-]{6,})(?![\w-])/g,
   },
   { category: "api_key", regex: /\bBearer[ \t]+([A-Za-z0-9._~+/-]{8,}=*)/gi, capture: true },
+  { category: "ssn", regex: /\b(?:\d{3}-\d{2}-\d{4}|\d{3} \d{2} \d{4}|\d{9})\b/g, valid: validSSN },
+  {
+    category: "birthday",
+    regex: /\b(?:(?:19|20)\d{2}(?:[-/.]\d{1,2}[-/.]\d{1,2}|年\d{1,2}月\d{1,2}日)|\d{1,2}\/\d{1,2}\/(?:19|20)\d{2})(?!\w)/g,
+    valid: validBirthday,
+  },
+  {
+    category: "serial",
+    regex: /\b[a-z0-9][a-z0-9-]{4,62}[a-z0-9]\b/gi,
+    valid: (value, before) =>
+      /\d/.test(value) && /(?:\bserial(?:[ _-]?(?:number|no\.?|num))?|\bs\/n|\bsn|序列号|序列號|序號)\s*["']?\s*[:：=#]?\s*["']?$/i.test(before),
+  },
   { category: "password", regex: /\b[a-z][a-z0-9+.-]*:\/\/[^\s:@/]*:([^\s/@]+)@/gi, capture: true },
   {
     category: "email",
@@ -221,13 +354,134 @@ const BUILTINS = [
   {
     category: "ipv4",
     regex: /(?<![\w.])(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.){3}(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(?!\w|\.\d)/g,
-    valid: (value) => !/^(?:0|127)\./.test(value),
+    valid: (value, before) => !/^(?:0|127)\./.test(value) && !VERSION_CUE.test(before),
+  },
+  {
+    category: "ipv6",
+    regex: /(?<![\w:])[0-9a-f]{0,4}(?::[0-9a-f]{0,4}){2,8}(?![\w:]|\.\d)/gi,
+    valid: validIPv6,
+  },
+  {
+    category: "mac",
+    regex: /(?<![\w:.-])(?:[0-9a-f]{2}(?::[0-9a-f]{2}){5}|[0-9a-f]{2}(?:-[0-9a-f]{2}){5}|[0-9a-f]{4}(?:\.[0-9a-f]{4}){2})(?![\w:-]|\.\w)/gi,
+  },
+  {
+    category: "passport",
+    regex: /(?:\bpassport(?:[ \t]*(?:no\.?|number|#))?|护照(?:号码?|编号)?|護照(?:號碼?)?)\s*[:：=]?\s*["']?([a-z0-9]{6,10})(?!\w)/gi,
+    capture: true,
+    valid: (value) => /\d/.test(value),
+  },
+  {
+    category: "iban",
+    regex: /\b[A-Z]{2}\d{2}(?:[a-z0-9]{11,30}|(?: [a-z0-9]{4}){2,7}(?: [a-z0-9]{1,4})?)\b/gi,
+    valid: validIBAN,
+  },
+  {
+    category: "home",
+    regex: /(?:\/(?:home|Users)\/|\b[a-z]:[\\/]Users[\\/])([\w.\-\u3400-\u9fff]{1,64})(?![\w.\-\u3400-\u9fff])/gi,
+    capture: true,
+    valid: (value) => !/^(?:\.{1,2}|public|shared|default)$/i.test(value),
+  },
+  {
+    category: "userhost",
+    regex: /(?:\b(?:hostname|host_name|computername)|主机名|主機名)\s*[:：=]\s*["']?([\w-]+(?:\.[\w-]+)*)/gi,
+    capture: true,
+  },
+  {
+    category: "userhost",
+    regex: /(?:\b(?:ssh|scp|sftp|rsync)(?:\s+[^@\n]{0,60}?\s+|\s+|:\/\/)|^|\s)([\w.-]+@[\w-]+(?:\.[\w-]+)*)(?![\w-])/gi,
+    capture: true,
+    valid: (value, before) => !value.split("@")[1].includes(".") || /\b(?:ssh|scp|sftp|rsync)\b[^@\n]*$/i.test(before),
+  },
+  {
+    category: "bucket",
+    regex: /\b(?:s3a?|gs|oss|cos|obs|r2|tos):\/\/([a-z0-9][a-z0-9.-]{1,61}[a-z0-9])(?![\w.-])/gi,
+    capture: true,
+  },
+  {
+    category: "bucket",
+    regex: /\b([a-z0-9][a-z0-9.-]{1,61}[a-z0-9])\.(?:s3(?:[.-][a-z0-9-]+)?\.amazonaws\.com|oss-[a-z0-9-]+\.aliyuncs\.com|storage\.googleapis\.com)\b/gi,
+    capture: true,
   },
 ];
 const API_NAME = /(?:^|[_.-])(?:api[_-]?key|access[_-]?key(?:[_-]?id)?|(?:auth|access|refresh|session)?[_-]?token|authorization)$/i;
 const PASSWORD_NAME = /(?:^|[_.-])(?:password|passwd|pwd|secret|secret[_-]?key|client[_-]?secret|secret[_-]?access[_-]?key)$/i;
-const ASSIGNMENT = /\b([a-z][a-z0-9_.-]*)["']?\s*[:=]\s*(?=(?:"((?:[^"\\]|\\.)*)"|'((?:[^'\\]|\\.)*)'|([^\s"'`,;{}\]]+)))/gi;
+const ASSIGNMENT = /\b([a-z][a-z0-9_.-]*)["']?\s*[:=]\s*/gi;
+const ASSIGNED_VALUE = /^(?:"((?:[^"\\]|\\.)*)"|'((?:[^'\\]|\\.)*)'|((?:\$\{[^}\n]+\}|\[[ \t]*["']\w+["'][ \t]*\]|\([^()\r\n]{0,384}\)|[^\s"'`,;{}\]])+))/;
+const SAMPLE_VALUE =
+  /^(?:<?(?:your[-_])?(?:api[-_]?key|access[-_]?token|token|secret|password)(?:[-_]here)?>?|(?:example|sample|dummy|placeholder)[-_](?:api[-_]?key|token|secret))$/i;
+const VARIABLE =
+  /^(?:\$\{[a-z_]\w*\}|\$[a-z_]\w*|(?:process\.env|[i]mport\.meta\.env)\.[a-z_]\w*|(?:os\.getenv|System\.getenv)\(["']\w+["']\)|(?:os\.environ|process\.env|[i]mport\.meta\.env)\[[ \t]*["'][a-z_]\w*["'][ \t]*\])$/i;
+const EXPRESSION =
+  /^(?:null|undefined|none|true|false|[a-z_$][\w$]*(?:\.[a-z_$][\w$]*)*\(\)|[a-z_$][\w$]*(?:\.[a-z_$][\w$]*)*\?\.[a-z_$][\w$]*(?:\??\.[a-z_$][\w$]*)*)$/i;
+const CALL_WITH_ARGUMENTS = /^[a-z_$][\w$.]*\([ \t]*[a-z_$][\w$.]*(?:[ \t]*,[ \t]*[a-z_$][\w$.]*)*[ \t]*\)$/i;
+
+function assignmentReference(text, match, value) {
+  if (VARIABLE.test(value) || EXPRESSION.test(value)) return true;
+  if (value === "~" && match[0].trimEnd().endsWith(":")) return true;
+  return CALL_WITH_ARGUMENTS.test(value) && /\b(?:const|let|var)[ \t]+$/.test(text.slice(Math.max(0, match.index - 32), match.index));
+}
+
 const MARKER = /\{\{NR_[A-Z][A-Z0-9_]{0,23}_[0-9a-f]{16}\}\}/g;
+
+const SURNAME =
+  "(?:欧阳|司马|诸葛|上官|夏侯|慕容|皇甫|公孙|司徒|令狐|[王李张刘陈杨黄赵吴周徐孙马朱胡郭何林高罗郑梁谢宋唐许韩冯邓曹彭曾肖田董袁潘于蒋蔡余杜叶程苏魏吕丁任沈姚卢姜崔钟谭陆汪范金石廖贾夏韦付方白邹孟熊秦邱江尹段雷侯龙史陶顾毛郝龚邵万钱严孔汤常温康施文牛齐易乔庄章宁梅傅尉邢颜黎薛柳])";
+const CHINESE_NAME = SURNAME + "[\\u3400-\\u9fff]{1,2}?";
+const TITLE = "(?:先生|女士|老师|同学|医生|经理|主任|总监|小姐)";
+const ROLE = "(?:姓名|联系人|客户|收件人|负责人|经办人|申请人|患者|发件人|收货人|同事|我叫|名叫|名字|审核人|作者|签收人)(?:是|为|叫)?[ \\t:：=]*";
+const NAME_CUES = [
+  new RegExp(ROLE + "(" + CHINESE_NAME + ")(?=$|[^\\u3400-\\u9fff]|" + TITLE + "|[在要和的将于说住已请来会])", "g"),
+  new RegExp("(" + CHINESE_NAME + ")(?=" + TITLE + ")", "g"),
+  new RegExp("(?:给|通知|联系|让|请|抄送)(" + CHINESE_NAME + ")(?=发|写|回|打|说|寄|转|确认|处理|签收)", "g"),
+  /(?:昵称|暱稱|叫我|叫他|叫她)[ \t:：=]*([阿小][\u3400-\u9fff])(?=$|[^\u3400-\u9fff])/g,
+  /(?:让|请|跟|找|通知|联系|转告|给)([阿小][\u3400-\u9fff])(?=带上|核对|确认|处理|签收|回电|发来|发消息|联系|安排|参加)/g,
+];
+const COMMON_NICKNAME_WORD = /^(?:小组|小区|小队|小号|小事|小时|小心|小班|小店|小车|小型|小米|阿里)$/;
+const NAME_WITH_TITLE = new RegExp("^(" + CHINESE_NAME + ")(?=" + TITLE + "|[，。！？、])");
+const ORDINARY_WORD =
+  /^(?:白名单|用户名|关键词|关键字|文档|文件|文字|文本|文案|文法|方法|方案|版本|程序|应用|系统|函数|语言|模型|接口|链接|项目|代码|管理|日志|字段|路径|路由|查询|参数|时间|星期[一二三四五六日]|周[末一二三四五六日]|产品|公司|服务|名称|信息|配置|输出|请求|张量|方向|安全|成功|验证|结果|大小|颜色|图像|常量|变量|数据|生成|搜索|开发|测试|工程|任务|用户|安装|邮件|地址|号码)$/;
+const LOG_FIELD =
+  /(?:\b(?:trace|span|request|response|session|event|job|task|run|build|call|message|correlation|log|commit|thread|process)(?:[_.-]?id)?|\bid|\b(?:sha(?:1|256|512)|md5|digest|hash|uuid|timestamp|etag|checksum))$/i;
+const TECHNICAL_NAME =
+  /^(?:OpenAI|Claude|Codex|GPT|Gemini|Anthropic|ChatGPT|GitHub|NewRouter|Magpie|Docker|JavaScript|Python|Linux|Windows|Node|TypeScript|JSON|HTTP)$/i;
+const CODE_ID = /^(?:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|(?:req|msg|resp|toolu|call|chatcmpl|thread|turn|task|trace|evt)[_-][\w-]+)$/i;
+const SECRET_CUE = /(?:\b(?:api[_-]?key|token|secret|passw(?:or)?d|pin|bearer)|密码|口令|密钥|令牌)\s*(?:is|是|为|[:：=])?\s*["']?$/i;
+
+function likelyTechnical(value, label, name, before, after) {
+  if (label === "email") return !value.includes("@") || /\.(?:jpg|jpeg|png|svg|webp)$/i.test(value);
+  if (label === "url" || label === "ip_address" || label === "payment_card") return false;
+  if (API_NAME.test(name) || PASSWORD_NAME.test(name) || SECRET_CUE.test(before)) return false;
+  const key = before.match(/([\w.-]+)["']?\s*[:=]\s*["']?$/)?.[1];
+  if (LOG_FIELD.test(name) || LOG_FIELD.test(key || "") || LOG_FIELD.test(before.trimEnd()) || CODE_ID.test(value)) return true;
+  if (/^(?:0x)?(?:[0-9a-f]{32}|[0-9a-f]{40}|[0-9a-f]{64}|[0-9a-f]{128})$/i.test(value) || VERSION_CUE.test(before)) return true;
+  if (/^v?\d+\.\d+\.\d+(?:[.-][\w.-]+)?$/i.test(value)) return true;
+  if (label === "private_date") return /\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}/.test(value + after.slice(0, 6));
+  if (label === "phone" || label === "account") return /^\d+$/.test(value) && /^(?:\s*(?:tokens?|ms|bytes?|KiB|MiB|GiB)\b|x\d+)/i.test(after);
+  if (/^(?:[a-z]:[\\/]|(?:\.\.?|~)?\/)[^\n]+$/i.test(value) || /^(?:[\w-]+[./\\])+[\w-]+\.(?:go|ts|tsx|js|json|py|rs|css|md|log)$/i.test(value)) return true;
+  if (/^[a-z_$][\w.$]*$/i.test(value) && (after.startsWith("(") || /\b(?:const|class|func|function|let|var|type|[i]mport|package)\s+$/.test(before)))
+    return true;
+  if (label === "private_address") return /^[\w.-]+(?:[\\/][\w.-]+)+$/.test(value);
+  if (label !== "private_person") return false;
+  if (value.length < 2 || /[\d/_@\\]/.test(value) || /[\\/]$/.test(before) || /^[\\/]/.test(after)) return true;
+  if (TECHNICAL_NAME.test(value) || COMMON_NICKNAME_WORD.test(value)) return true;
+  if (/^(?:Dr|Prof|Mr|Mrs|Ms)\.$/i.test(value) && /^[ \t]+[A-Z]/.test(after)) return true;
+  return ORDINARY_WORD.test(value) || /[a-z][A-Z][a-z]/.test(value) || /^\w+\.(?:js|go|py|ts|json|log|txt)$/i.test(value);
+}
+
+function modelCandidate(text, name, span, state) {
+  const { start, end, label } = span;
+  const raw = text.slice(start, end);
+  const value = raw.trim();
+  if (!value) return null;
+  const offset = start + raw.indexOf(value);
+  const finish = offset + value.length;
+  if (state.contextFilter && likelyTechnical(value, label, name, text.slice(Math.max(0, offset - 80), offset), text.slice(finish, finish + 32))) {
+    utils.filtered(label);
+    return null;
+  }
+  const clipped = label === "private_person" && NAME_WITH_TITLE.exec(value);
+  return { start: offset, end: clipped ? offset + clipped[1].length : finish };
+}
 
 function policy(config) {
   const actions = new Map();
@@ -253,7 +507,16 @@ function policy(config) {
     rules.push({ category: "custom", action: entry.action, regex });
   }
   rules.push(...BUILTINS.filter((rule) => enabled.has(rule.category)));
-  return { rules, actions, enabled, allow: new Set(config.allow || []), labels: new Set(config.modelCategories || DEFAULT_MODEL_CATEGORIES) };
+  return {
+    rules,
+    actions,
+    enabled,
+    allow: new Set(config.allow || []),
+    labels: new Set(config.modelCategories || DEFAULT_MODEL_CATEGORIES),
+    threshold: config.modelThreshold ?? 0.8,
+    contextFilter: config.contextFilter !== false,
+    sessionMemory: config.sessionMemory === true,
+  };
 }
 
 export function validateConfig(config) {
@@ -356,25 +619,37 @@ function collectTextFields(value, path, fields, mode = "protocol", name = "") {
   }
 }
 
-function modelSpans(text, state) {
-  if (state.model === "off" || state.unavailable) return [];
-  state.checked = true;
-  const spans = utils.astrlinkGuard(text);
-  if (spans === null) {
+function detectBatch(fields, state) {
+  if (state.model === "off") return;
+  state.collecting = true;
+  for (const field of fields) {
+    inspect(field.text, field.name, state);
+    if (state.reject) return;
+  }
+  state.collecting = false;
+  const texts = state.detections.size ? Array.from(state.detections.keys()) : [""];
+  const batch = utils.astrlinkGuardBatch(texts);
+  if (batch === null) {
     state.unavailable = true;
     if (state.model === "required") state.reject = "astrlink_unavailable";
-    return [];
+    return;
   }
-  if (!Array.isArray(spans)) throw new Error("AstrLink Guard returned invalid spans");
-  return spans;
+  if (!Array.isArray(batch) || batch.length !== texts.length) throw new Error("AstrLink Guard returned an invalid batch");
+  for (let index = 0; index < texts.length; index++) {
+    if (!Array.isArray(batch[index])) throw new Error("AstrLink Guard returned invalid spans");
+    state.detections.set(texts[index], batch[index]);
+  }
 }
 
 const PRIORITY = { warn: 1, mask: 2, block: 3 };
 
 function scanSegment(text, name, state) {
   if (!text || state.reject) return text;
-  const spans = modelSpans(text, state);
-  if (state.reject) return text;
+  if (state.collecting) {
+    state.detections.set(text, []);
+    if (state.detections.size > 4096) state.reject = "redaction_limit";
+    return text;
+  }
   const candidates = new Map();
   function add(start, end, category, override) {
     if (start === end) return;
@@ -393,21 +668,69 @@ function scanSegment(text, name, state) {
   }
   for (const rule of state.rules) {
     for (const match of text.matchAll(rule.regex)) {
-      if (!match[0] || (rule.valid && !rule.valid(match[0]))) continue;
+      if (!match[0]) continue;
       const value = rule.capture ? match[1] : match[0];
       const start = match.index + (rule.capture ? match[0].lastIndexOf(value) : 0);
+      if (rule.valid && !rule.valid(value, start === 0 ? name : text.slice(Math.max(0, start - 80), start))) continue;
       add(start, start + value.length, rule.category, rule.action);
     }
   }
   credential(name, text, 0);
-  if (state.enabled.has("api_key") || state.enabled.has("password")) {
-    for (const match of text.matchAll(ASSIGNMENT)) {
-      const value = match[2] ?? match[3] ?? match[4];
-      credential(match[1], value, match.index + match[0].length + (match[4] === undefined ? 1 : 0));
+  if (state.enabled.has("api_key")) {
+    for (const url of text.matchAll(/\bhttps?:\/\/[^\s/?#"'<>]+\/[^\s?#"'<>]*/gi)) {
+      const path = url[0].indexOf("/", url[0].indexOf("://") + 3);
+      for (const part of url[0].slice(path).matchAll(/\/([\w-]{20,256})(?=\/|$)/g)) {
+        const start = url.index + path + part.index + 1;
+        if (pathSecret(part[1], text.slice(Math.max(url.index, start - 17), start - 1), state.contextFilter)) add(start, start + part[1].length, "api_key");
+      }
     }
   }
-  for (const span of spans) {
-    if (state.labels.has(span.label)) add(span.start, span.end, span.label);
+  if (state.enabled.has("api_key") || state.enabled.has("password")) {
+    for (const match of text.matchAll(ASSIGNMENT)) {
+      if (!API_NAME.test(match[1]) && !PASSWORD_NAME.test(match[1])) continue;
+      const start = match.index + match[0].length;
+      if (/[?&]/.test(text[match.index - 1]) && match[0].endsWith("=") && !/["']/.test(text[start])) {
+        const parameter = /^[^\s&#"'`<>]+/.exec(text.slice(start));
+        if (parameter) credential(match[1], parameter[0], start);
+        continue;
+      }
+      const assigned = ASSIGNED_VALUE.exec(text.slice(start));
+      if (!assigned) continue;
+      const value = assigned[1] ?? assigned[2] ?? assigned[3];
+      const quoted = assigned[3] === undefined;
+      if (state.contextFilter && (SAMPLE_VALUE.test(value) || (!quoted && assignmentReference(text, match, value)))) continue;
+      credential(match[1], value, start + (quoted ? 1 : 0));
+    }
+  }
+  const byModel = state.model !== "off" && !state.unavailable;
+  if (byModel && state.labels.has("private_person")) {
+    for (const match of text.matchAll(/\b[Cc]all me ([A-Z][a-z]{1,24})(?= for short\b)/g)) {
+      const end = match.index + match[0].length;
+      if (!TECHNICAL_NAME.test(match[1])) add(end - match[1].length, end, "private_person");
+    }
+  }
+  if (state.enabled.has("zh_name") || (byModel && state.labels.has("private_person"))) {
+    const category = state.enabled.has("zh_name") ? "zh_name" : "private_person";
+    for (const cue of NAME_CUES) {
+      for (const match of text.matchAll(cue)) {
+        const value = match[1];
+        if (ORDINARY_WORD.test(value) || COMMON_NICKNAME_WORD.test(value)) continue;
+        const start = match.index + match[0].length - value.length;
+        add(start, start + value.length, category);
+      }
+    }
+  }
+  if (state.sessionMemory && !state.isEgress) {
+    for (const span of utils.knownSpans(text)) {
+      if (state.enabled.has(span.label) || (byModel && state.labels.has(span.label)) || span.label === "term" || span.label === "custom") {
+        add(span.start, span.end, span.label, span.label === "custom" ? "mask" : undefined);
+      }
+    }
+  }
+  for (const span of state.detections.get(text) || []) {
+    if (!state.labels.has(span.label) || span.score < state.threshold) continue;
+    const candidate = modelCandidate(text, name, span, state);
+    if (candidate) add(candidate.start, candidate.end, span.label);
   }
 
   const masks = [];
@@ -419,6 +742,10 @@ function scanSegment(text, name, state) {
     else masks.push(candidate);
   }
   if (state.reject || masks.length === 0) return text;
+  if (state.imageLine) {
+    state.imageLine.matched = true;
+    if (!state.imageMarkers || state.imageLine.text !== text) return text;
+  }
   masks.sort((left, right) => left.start - right.start || right.end - left.end);
   const merged = [];
   for (const candidate of masks) {
@@ -429,7 +756,11 @@ function scanSegment(text, name, state) {
   const parts = [];
   let cursor = 0;
   for (const match of merged) {
-    const marker = utils.placeholder(match.category.toUpperCase(), text.slice(match.start, match.end));
+    const marker = utils.placeholder(match.category.toUpperCase(), text.slice(match.start, match.end), state.imageLine ? "image" : undefined);
+    if (state.imageLine) {
+      utils.imageSpan(state.imageLine.image, state.imageLine.line, match.start, match.end, marker);
+      continue;
+    }
     parts.push(text.slice(cursor, match.start), marker);
     cursor = match.end;
   }
@@ -438,13 +769,17 @@ function scanSegment(text, name, state) {
 }
 
 function scanText(text, name, state) {
+  const protectedRanges = utils.protectedSpans(text);
+  for (const match of text.matchAll(MARKER)) protectedRanges.push({ start: match.index, end: match.index + match[0].length });
+  if (protectedRanges.length === 0) return scanSegment(text, name, state);
+  protectedRanges.sort((left, right) => left.start - right.start);
   const parts = [];
   let cursor = 0;
-  for (const match of text.matchAll(MARKER)) {
-    parts.push(scanSegment(text.slice(cursor, match.index), name, state), match[0]);
-    cursor = match.index + match[0].length;
+  for (const { start, end } of protectedRanges) {
+    if (start < cursor) continue;
+    parts.push(scanSegment(text.slice(cursor, start), name, state), text.slice(start, end));
+    cursor = end;
   }
-  if (cursor === 0) return scanSegment(text, name, state);
   parts.push(scanSegment(text.slice(cursor), name, state));
   return parts.join("");
 }
@@ -483,17 +818,60 @@ function warningNotice() {
   return { en: "A warning rule matched sensitive content. Other rules may also replace it.", zh: "敏感内容命中提醒策略，同时命中的其他规则仍可执行替换。" };
 }
 
+function collectMedia(config, state, fields) {
+  for (const attachment of utils.attachments()) {
+    const reference = attachment.ref && attachment.ref.match(FILE_REF);
+    if (attachment.kind === "image" && config.imageOCR) {
+      if (!reference) return "unreadable_attachment";
+      if (state.isEgress) continue;
+      const media = Number(reference[1]);
+      const lines = utils.ocrLines(media);
+      if (!Array.isArray(lines)) return "unreadable_attachment";
+      for (let index = 0; index < lines.length; index++) fields.push({ name: "", text: lines[index], image: media, line: index });
+      continue;
+    }
+    const read = reference && attachment.kind === "document" ? utils.mediaText(attachment.ref) : null;
+    if (config.strictAttachments && (!read || typeof read.text !== "string" || read.truncated)) return "unreadable_attachment";
+    if (read && typeof read.text === "string") {
+      fields.push({ name: "", text: read.text, document: Number(reference[1]), rewritable: attachment.rewritable === true && !read.truncated });
+    }
+  }
+}
+
 function processRequest(ctx, req, isEgress) {
   const config = ctx.config || {};
-  const state = { ...policy(config), model: isEgress ? "off" : config.model || "required", isEgress, counts: new Map() };
+  const state = {
+    ...policy(config),
+    model: isEgress ? "off" : config.model || "required",
+    imageMarkers: config.imageMarkers,
+    isEgress,
+    counts: new Map(),
+    detections: new Map(),
+  };
   const fields = [];
   collectTextFields(req.body, "", fields);
+  state.reject = collectMedia(config, state, fields);
+  if (!state.reject) detectBatch(fields, state);
   const ops = [];
   const effects = [];
+  const covers = new Map();
   for (const field of fields) {
-    const value = inspect(field.text, field.name, state);
     if (state.reject) break;
+    state.imageLine = field.image !== undefined ? field : null;
+    const value = inspect(field.text, field.name, state);
+    if (field.matched) {
+      if (!covers.has(field.image)) covers.set(field.image, []);
+      covers.get(field.image).push(field.line);
+    }
     if (value === field.text) continue;
+    if (field.document !== undefined) {
+      if (!field.rewritable) {
+        state.reject = "sensitive_content";
+        break;
+      }
+      effects.push({ type: "media.text", media: field.document, text: value });
+      continue;
+    }
     if (MEDIA_REF_IN_TEXT.test(value) || ops.length >= MAX_PATCH_OPS) {
       state.reject = "redaction_limit";
       break;
@@ -501,34 +879,14 @@ function processRequest(ctx, req, isEgress) {
     ops.push({ op: "replace", path: field.path, value });
   }
   if (ops.length > 0) effects.push({ type: "json.patch", ops });
-  if (!state.checked && !state.reject) modelSpans("", state);
-  for (const attachment of state.reject ? [] : utils.attachments()) {
-    const reference = attachment.ref && attachment.ref.match(FILE_REF);
-    const read = reference && attachment.kind === "document" ? utils.mediaText(attachment.ref) : null;
-    if (config.strictAttachments && (!read || typeof read.text !== "string" || read.truncated)) {
-      state.reject = "unreadable_attachment";
-      break;
-    }
-    if (!read || typeof read.text !== "string") continue;
-    const text = inspect(read.text, "", state);
-    if (state.reject) break;
-    if (text === read.text) continue;
-    if (attachment.rewritable !== true || read.truncated) {
-      state.reject = "sensitive_content";
-      break;
-    }
-    if (effects.length >= MAX_EFFECTS) {
-      state.reject = "redaction_limit";
-      break;
-    }
-    effects.push({ type: "media.text", media: Number(reference[1]), text });
-  }
+  if (effects.length > MAX_EFFECTS) state.reject = "redaction_limit";
   const findings = Array.from(state.counts, ([category, count]) => ({ rule: category, category, count }));
   if (state.reject) return { action: "reject", code: state.reject, findings };
+  for (const [media, lines] of covers) utils.coverLines(media, lines);
   const result = { action: "continue", effects, findings };
   if (state.unavailable) result.notice = unavailableNotice();
   else if (state.warned) result.notice = warningNotice();
-  else if (effects.length) result.notice = cleanNotice();
+  else if (effects.length || covers.size) result.notice = cleanNotice();
   return result;
 }
 

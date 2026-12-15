@@ -7,7 +7,9 @@ RUN apt-get update \
 
 ARG TARGETARCH
 ENV ASTRLINK_GUARD_DIR=/opt/new-router/astrlink-guard
+ENV PPOCR_DIR=/opt/new-router/pp-ocr
 COPY ${TARGETARCH}/data/astrlink-guard/ ${ASTRLINK_GUARD_DIR}/
+COPY ${TARGETARCH}/data/pp-ocr/ ${PPOCR_DIR}/
 COPY --chmod=755 ${TARGETARCH}/new-router /new-router
 COPY licenses/ /licenses/
 EXPOSE 3000

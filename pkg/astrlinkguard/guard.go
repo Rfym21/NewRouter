@@ -15,14 +15,15 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"unicode/utf8"
 
 	"new-router/pkg/astrlinkguard/internal/guard"
 )
 
 const (
-	Revision     = "7216b6a3b897ef903d4b1ba367ae6fb95b0fa5e4"
-	maxTextBytes = 64 << 10
+	Revision      = "7216b6a3b897ef903d4b1ba367ae6fb95b0fa5e4"
+	maxTextBytes  = 64 << 10
+	maxBatchBytes = 4 << 20
+	maxBatchTexts = 4096
 )
 
 var ErrNotInstalled = errors.New("AstrLink Guard model is not installed")
@@ -49,7 +50,12 @@ var local = newClassifier()
 type classifier struct {
 	slots   chan struct{}
 	loading chan struct{}
-	model   *guard.Model
+	model   batchModel
+	cache   spanCache
+}
+
+type batchModel interface {
+	FindBatch(context.Context, []string) ([][]guard.Span, error)
 }
 
 func newClassifier() *classifier {
@@ -60,47 +66,111 @@ func Find(ctx context.Context, text string) ([]Span, error) {
 	return local.find(ctx, text)
 }
 
+func FindBatch(ctx context.Context, texts []string, threshold float64) ([][]Span, error) {
+	return local.findBatch(ctx, texts, threshold)
+}
+
 func (classifier *classifier) find(ctx context.Context, text string) ([]Span, error) {
+	results, err := classifier.findBatch(ctx, []string{text}, guard.MinScore)
+	if err != nil {
+		return nil, err
+	}
+	return results[0], nil
+}
+
+func (classifier *classifier) findBatch(ctx context.Context, texts []string, threshold float64) ([][]Span, error) {
+	if !(threshold >= 0.5 && threshold <= 0.99) {
+		return nil, errors.New("AstrLink Guard threshold must be between 0.50 and 0.99")
+	}
 	if ctx == nil {
 		ctx = context.Background()
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	if len(text) > maxTextBytes || !utf8.ValidString(text) {
-		return nil, errors.New("text exceeds the local classifier limit or is not UTF-8")
+	keys, err := textKeys(ctx, texts)
+	if err != nil {
+		return nil, err
 	}
+	known := make(map[textKey][]guard.Span, len(keys))
+	evaluated := 0
+	for !classifier.cache.complete(keys, known) {
+		waiting, count, err := classifier.inferMissing(ctx, keys, texts, known)
+		if err != nil {
+			return nil, err
+		}
+		evaluated += count
+		if waiting != nil {
+			select {
+			case <-waiting:
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
+		}
+	}
+	results := make([][]Span, len(texts))
+	total := 0
+	for index, key := range keys {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		if texts[index] != "" {
+			total++
+		}
+		raw := known[key]
+		spans := make([]Span, 0, len(raw))
+		for _, span := range raw {
+			if span.Score >= threshold {
+				spans = append(spans, Span(span))
+			}
+		}
+		results[index] = spans
+	}
+	classifier.cache.record(total, evaluated)
+	return results, nil
+}
+
+func (classifier *classifier) inferMissing(ctx context.Context, keys []textKey, texts []string, known map[textKey][]guard.Span) (<-chan struct{}, int, error) {
 	select {
 	case classifier.slots <- struct{}{}:
 		defer func() { <-classifier.slots }()
 	case <-ctx.Done():
-		return nil, ctx.Err()
+		return nil, 0, ctx.Err()
 	}
+	indices, waiting := classifier.cache.claim(keys, known)
+	if len(indices) == 0 {
+		return waiting, 0, nil
+	}
+	defer classifier.cache.publish(keys, indices, known)
 	model, err := classifier.getModel(ctx)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
-	spans, err := model.Find(ctx, text)
+	missing := make([]string, len(indices))
+	for position, index := range indices {
+		missing[position] = texts[index]
+	}
+	batch, err := model.FindBatch(ctx, missing)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
-	result := make([]Span, 0, len(spans))
-	for _, span := range spans {
-		if span.Score < guard.MinScore {
-			continue
-		}
-		if span.Start < 0 || span.End <= span.Start || span.End > len(text) || !utf8.ValidString(text[span.Start:span.End]) {
-			return nil, errors.New("model returned an invalid UTF-8 span")
-		}
-		result = append(result, Span{Start: span.Start, End: span.End, Label: span.Label, Score: span.Score})
+	if err := validateBatch(missing, batch); err != nil {
+		return nil, 0, err
 	}
 	if err := ctx.Err(); err != nil {
-		return nil, err
+		return nil, 0, err
 	}
-	return result, nil
+	evaluated := 0
+	for position, index := range indices {
+		known[keys[index]] = batch[position]
+		if texts[index] != "" {
+			evaluated++
+		}
+	}
+	return waiting, evaluated, nil
 }
 
-func (classifier *classifier) getModel(ctx context.Context) (*guard.Model, error) {
+func (classifier *classifier) getModel(ctx context.Context) (batchModel, error) {
 	select {
 	case classifier.loading <- struct{}{}:
 		defer func() { <-classifier.loading }()

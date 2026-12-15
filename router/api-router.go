@@ -290,6 +290,7 @@ func SetApiRouter(router *gin.Engine) {
 		requestPluginRoute := apiRouter.Group("/request_plugin")
 		requestPluginRoute.Use(middleware.RootAuth())
 		{
+			requestPluginRoute.GET("/redaction_stats", middleware.DisableCache(), controller.GetRequestPluginRedactionStats)
 			requestPluginRoute.PUT("/instances", controller.UpdateRequestPluginInstances)
 			requestPluginRoute.GET("/shared_configs", controller.GetRequestPluginSharedConfigs)
 			requestPluginRoute.PUT("/shared_configs", controller.UpdateRequestPluginSharedConfigs)

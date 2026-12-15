@@ -23,6 +23,7 @@ import { createServerError } from '@/lib/server-error-message'
 import type {
   ApiResponse,
   MarketplaceSource,
+  RedactionStats,
   RequestPluginDryRunRequest,
   RequestPluginDryRunResult,
   RequestPluginInstance,
@@ -222,6 +223,13 @@ export async function listRequestPluginInstances() {
     ApiResponse<{ instances: RequestPluginInstance[] | null }>
   >('/api/request_plugin/instances')
   return requireSuccess(response.data).instances ?? []
+}
+
+export async function getRedactionStats() {
+  const response = await api.get<ApiResponse<RedactionStats>>(
+    '/api/request_plugin/redaction_stats'
+  )
+  return requireSuccess(response.data)
 }
 
 /** Replaces the whole list; its order is the order instances run in. */

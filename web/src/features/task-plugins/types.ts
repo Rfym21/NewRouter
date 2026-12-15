@@ -134,6 +134,30 @@ export type RequestPluginConfigSchema = {
   required?: string[]
 }
 
+export type RedactionStats = {
+  since: number
+  checks: number
+  rejected: number
+  failed: number
+  average_ms: number
+  max_ms: number
+  guard_hits: number
+  guard_evaluated: number
+  restored: number
+  history_restored?: number
+  images: number
+  covered_lines: number
+  categories: Record<string, number>
+  filtered: Record<string, number>
+  recent?: {
+    sequence: number
+    time: number
+    action: 'continue' | 'reject' | 'fail'
+    matched: number
+    elapsed_ms: number
+  }[]
+}
+
 /**
  * One configured use of a request processing plugin. `global` and `groups`
  * are its own scope; channels bind instances by id. `models` limits it to the

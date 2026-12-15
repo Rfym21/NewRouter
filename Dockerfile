@@ -14,6 +14,8 @@ WORKDIR /build
 RUN apk add --no-cache bash ca-certificates coreutils curl
 COPY scripts/install-astrlink-guard.sh ./scripts/
 RUN scripts/install-astrlink-guard.sh --download
+COPY scripts/install-ppocr.sh ./scripts/
+RUN scripts/install-ppocr.sh --download
 
 ARG TARGETOS
 ARG TARGETARCH
@@ -40,7 +42,9 @@ RUN apt-get update \
     && update-ca-certificates
 
 ENV ASTRLINK_GUARD_DIR=/opt/new-router/astrlink-guard
+ENV PPOCR_DIR=/opt/new-router/pp-ocr
 COPY --from=builder2 /build/data/astrlink-guard/ ${ASTRLINK_GUARD_DIR}/
+COPY --from=builder2 /build/data/pp-ocr/ ${PPOCR_DIR}/
 COPY --from=builder2 /build/new-router /
 COPY LICENSE NOTICE THIRD-PARTY-LICENSES.md /licenses/
 EXPOSE 3000

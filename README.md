@@ -4,11 +4,11 @@ https://github.com/Rfym21/WorkSpace/tree/main/Projects/NewRouter (Current)
 
 https://github.com/QuantumNous/new-api (Upstream)
 
-当前同步基准为官方 `main` 的 `eb34206a16231ab7ba2ad86c1f9390fd446b0ead`，同步日期 2026-12-13，New Router 版本 `2.1.15`。
+当前同步基准为官方 `main` 的 `eb34206a16231ab7ba2ad86c1f9390fd446b0ead`，同步日期 2026-12-13，New Router 版本 `2.1.16`。
 
 最初基于 Commit(`4e570389dd433a717373ce9c9b822b59f5ed3d5d`) 二次开发。
 
-**脱敏升级提示**　旧版自研 Go 脱敏引擎已移除。请在「请求处理」(`/request-processing`) 中添加实例。官方「请求脱敏」`request-redact` 使用固定文本替换。需要在回复中还原原文时，选择 [NewRouter 可逆脱敏](docs/newrouter-redact.md) `newrouter-redact`，默认在本地运行 AstrLink Guard 和规则。原有开关和规则不会自动迁移，两个插件均需按需启用。建议避免在同一范围重复启用。
+**脱敏升级提示**　旧版自研 Go 脱敏引擎已移除，原有开关和规则不会自动迁移。请在「请求处理」(`/request-processing`) 中按需添加实例，避免在同一范围重复启用。官方「请求脱敏」`request-redact` 使用固定文本替换。[Magpie 双向可逆脱敏](docs/newrouter-redact.md) `newrouter-redact` 默认使用本地 AstrLink Guard 和规则，支持回复与工具参数还原。跨轮记忆、保持密钥格式和 PP-OCRv6 图片脱敏需单独开启，图片可选绘制标记供文字回复还原，原始像素无法恢复。超级管理员可在同一页面查看「脱敏统计」。
 
 本次同步覆盖 `04dfcbb` 到 `eb34206` 的 32 个官方提交。[官方差异](https://github.com/QuantumNous/new-api/compare/04dfcbb7128982d78b63a2ecb15f6d20c7305f44...eb34206a16231ab7ba2ad86c1f9390fd446b0ead)
 

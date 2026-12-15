@@ -225,6 +225,7 @@ export function RequestPluginConfigField(props: RequestPluginConfigFieldProps) {
       id={props.id}
       type='number'
       inputMode='decimal'
+      step={field.type === 'number' ? 'any' : 1}
       min={field.minimum}
       max={field.maximum}
       value={text}
@@ -393,6 +394,7 @@ export function RequestPluginConfigField(props: RequestPluginConfigFieldProps) {
           id={props.id}
           type='number'
           inputMode='decimal'
+          step={field.type === 'number' ? 'any' : 1}
           min={field.minimum}
           max={field.maximum}
           value={text}

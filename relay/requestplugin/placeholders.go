@@ -4,10 +4,8 @@ import (
 	"encoding/json"
 	"errors"
 	"regexp"
-	"strconv"
 	"strings"
 
-	"new-router/common"
 	"new-router/pkg/astrlinkguard"
 	"new-router/pkg/jsplugin"
 	"new-router/relaykit/types"
@@ -24,56 +22,61 @@ const (
 
 var (
 	placeholderKind   = regexp.MustCompile(`^[A-Z][A-Z0-9_]{0,23}$`)
-	placeholderToken  = regexp.MustCompile(`\{\{NR_[A-Z][A-Z0-9_]{0,23}_[0-9a-f]{16}\}\}`)
 	errRestoreLimit   = errors.New("request has too many private values to restore safely")
 	errMarkerConflict = errors.New("placeholder collision")
 )
 
 type placeholderEntry struct {
 	value   string
+	kind    string
+	scope   string
+	history bool
+	shaped  bool
 	late    bool
 	attempt int
 }
 
-func (plan *Plan) placeholder(kind, value string, call Call, instance string, pending map[string]string) (string, error) {
+func stagePlaceholder(kind, value, prefix, scope string, pending map[string]placeholderEntry, preserve bool) (string, error) {
 	if !placeholderKind.MatchString(kind) || value == "" || len(value) > maxPlaceholderValue {
 		return "", errors.New("invalid placeholder category or size")
 	}
-	tokenID := 0
-	if call.Token != nil {
-		tokenID = call.Token.ID
+	digest := digestParts(prefix, kind, value)
+	marker := "{{NR_" + kind + "_" + digest[:16] + "}}"
+	shaped := false
+	if preserve && (kind == "API_KEY" || kind == "COMMON_SECRET") {
+		if substitute := shapeKey(value, digest); substitute != "" {
+			marker, shaped = substitute, true
+		}
 	}
-	var input strings.Builder
-	for _, part := range []string{"newrouter-redact:v1", strconv.Itoa(call.User.ID), strconv.Itoa(tokenID), instance, kind, value} {
-		input.WriteString(strconv.Itoa(len(part)))
-		input.WriteByte(':')
-		input.WriteString(part)
-	}
-	marker := "{{NR_" + kind + "_" + common.GenerateHMAC(input.String())[:16] + "}}"
+	return registerPlaceholder(pending, marker, placeholderEntry{kind: kind, value: value, scope: scope, shaped: shaped})
+}
+
+func registerPlaceholder(pending map[string]placeholderEntry, marker string, entry placeholderEntry) (string, error) {
 	if existing, known := pending[marker]; known {
-		if existing != value {
+		if existing.value != entry.value || existing.scope != entry.scope || existing.kind != entry.kind {
 			return "", errMarkerConflict
 		}
 	} else if len(pending) >= maxPlaceholderCount {
 		return "", errRestoreLimit
 	}
-	pending[marker] = value
+	entry.value = strings.Clone(entry.value)
+	pending[marker] = entry
 	return marker, nil
 }
 
-func (plan *Plan) commitPlaceholders(pending map[string]string, call Call) error {
+func (plan *Plan) commitPlaceholders(pending map[string]placeholderEntry, call Call) error {
 	plan.restoreMu.Lock()
 	defer plan.restoreMu.Unlock()
 	count, size := len(plan.restoreValues), plan.restoreBytes
-	for marker, value := range pending {
+	for marker, incoming := range pending {
 		if entry, known := plan.restoreValues[marker]; known {
-			if entry.value != value {
+			if entry.value != incoming.value || entry.scope != incoming.scope {
 				return errMarkerConflict
 			}
 			continue
 		}
 		count++
-		size += len(value)
+		size += len(incoming.value)
 	}
 	if count > maxPlaceholderCount || size > maxPlaceholderBytes {
 		return errRestoreLimit
@@ -81,9 +84,13 @@ func (plan *Plan) commitPlaceholders(pending map[string]string, call Call) error
 	if plan.restoreValues == nil {
 		plan.restoreValues = make(map[string]placeholderEntry, count)
 	}
-	for marker, value := range pending {
+	for marker, incoming := range pending {
 		if existing, known := plan.restoreValues[marker]; !known || existing.late {
-			plan.restoreValues[marker] = placeholderEntry{value: value, late: call.Late, attempt: call.Attempt}
+			incoming.late, incoming.attempt = call.Late, call.Attempt
+			plan.restoreValues[marker] = incoming
+			if incoming.shaped && !known {
+				plan.restoreShapes.add(marker)
+			}
 		}
 	}
 	plan.restoreBytes = size
@@ -96,6 +103,9 @@ func (plan *Plan) clearLatePlaceholders(attempt int) {
 	for marker, entry := range plan.restoreValues {
 		if entry.late && entry.attempt != attempt {
 			delete(plan.restoreValues, marker)
+			if entry.shaped {
+				plan.restoreShapes.remove(marker)
+			}
 			plan.restoreBytes -= len(entry.value)
 		}
 	}
@@ -121,28 +131,69 @@ type replyRestorer struct {
 	expanded int
 }
 
-func (restore *replyRestorer) text(text string, escaped bool) string {
-	if !strings.Contains(text, "{{NR_") {
-		return text
+func (restore *replyRestorer) replace(text string, escaped, stream bool) (string, string) {
+	plan := restore.plan
+	plan.restoreMu.RLock()
+	defer plan.restoreMu.RUnlock()
+	var output strings.Builder
+	start := 0
+	for index := 0; index < len(text); {
+		var marker string
+		var width int
+		var partial bool
+		const markerStarts = "{\\%&Nn"
+		letter := text[index]
+		if strings.IndexByte(markerStarts, letter) >= 0 && (index == 0 || text[index-1] != '{' && (letter != 'N' && letter != 'n' || !markerByte(text[index-1]))) {
+			marker, width, partial = readMarker(text[index:], stream)
+		}
+		if len(plan.restoreShapes) != 0 && marker == "" {
+			waiting := partial
+			marker, partial = plan.restoreShapes.match(text[index:], stream)
+			partial = partial || waiting && marker == ""
+			width = len(marker)
+		} else if marker == "" && !partial {
+			next := strings.IndexAny(text[index+1:], markerStarts)
+			if next < 0 {
+				break
+			}
+			index += next + 1
+			continue
+		}
+		if stream && partial {
+			output.WriteString(text[start:index])
+			return output.String(), text[index:]
+		}
+		if marker == "" {
+			index++
+			continue
+		}
+		entry, found := plan.restoreValues[marker]
+		if found && (!entry.late || entry.attempt == restore.attempt) && restore.expanded < maxRestoredBytes {
+			value := entry.value
+			if escaped {
+				encoded, _ := json.Marshal(value)
+				value = string(encoded[1 : len(encoded)-1])
+			}
+			restore.expanded += max(0, len(value)-width)
+			if restore.expanded <= maxRestoredBytes {
+				output.WriteString(text[start:index])
+				output.WriteString(value)
+				start = index + width
+				redactionStats.restored(entry.history)
+			}
+		}
+		index += width
 	}
-	restore.plan.restoreMu.RLock()
-	defer restore.plan.restoreMu.RUnlock()
-	return placeholderToken.ReplaceAllStringFunc(text, func(marker string) string {
-		entry, ok := restore.plan.restoreValues[marker]
-		if !ok || entry.late && entry.attempt != restore.attempt || restore.expanded >= maxRestoredBytes {
-			return marker
-		}
-		value := entry.value
-		if escaped {
-			encoded, _ := json.Marshal(value)
-			value = string(encoded[1 : len(encoded)-1])
-		}
-		restore.expanded += max(0, len(value)-len(marker))
-		if restore.expanded > maxRestoredBytes {
-			return marker
-		}
-		return value
-	})
+	if start == 0 {
+		return text, ""
+	}
+	output.WriteString(text[start:])
+	return output.String(), ""
+}
+
+func (restore *replyRestorer) text(text string, escaped bool) string {
+	result, _ := restore.replace(text, escaped, false)
+	return result
 }
 
 func (restore *replyRestorer) whole(format types.RelayFormat, body []byte) []byte {

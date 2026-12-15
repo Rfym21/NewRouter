@@ -493,6 +493,116 @@ func TestNewRouterRedactLiteralBraces(t *testing.T) {
 	}
 }
 
+func TestNewRouterRedactGuardExamples(test *testing.T) {
+	if os.Getenv("ASTRLINK_GUARD_DIR") == "" {
+		test.Skip("ASTRLINK_GUARD_DIR is required")
+	}
+	setupNewRouterRedact(test)
+	plugin, found := jsplugin.DefaultRegistry.Generation().Get("newrouter-redact")
+	require.True(test, found)
+	categories := gjson.GetBytes(plugin.Meta.ConfigSchemaJSON(), "properties.categories.items.enum")
+	require.True(test, categories.IsArray())
+	for _, profile := range []struct{ name, config string }{
+		{"default", `{}`},
+		{"extended", `{"modelThreshold":0.50,"sessionMemory":true,"preserveKeyFormat":true,"categories":` + categories.Raw + `}`},
+	} {
+		test.Run(profile.name, func(test *testing.T) {
+			config, err := plugin.ValidateConfig([]byte(profile.config))
+			require.NoError(test, err)
+			setInstances(test, `[{"id":"nr","name":"Privacy","plugin":"newrouter-redact","enabled":true,"global":true,"config":`+string(config)+`}]`)
+			checkGuardExamples(test, profile.name == "extended")
+			checkGuardBoundaries(test)
+			checkMarkerVariants(test)
+		})
+	}
+}
+
+func checkGuardBoundaries(test *testing.T) {
+	test.Helper()
+	for _, sample := range []string{
+		`token = os.environ["APP_TOKEN"]`, "const token = config?.token;", "const token = readToken(options);", "token: ~",
+		"https://docs.alder-demo.net/guides/2026-12-introduction-to-react", "请跟小组确认材料。", "请让小区处理通知。",
+	} {
+		chat := sessionChat(test, 5, 9, "", sample)
+		assert.Equal(test, sample, chat.text)
+		assert.Equal(test, sample, sessionAnswer(chat, chat.text))
+	}
+	for _, sample := range []struct{ before, value, after string }{
+		{"DOB: ", "03/14/" + "1991", ""},
+		{"明早让", "阿" + "柚", "带上材料。"},
+		{"明天跟", "小" + "槐", "核对一下。"},
+		{"You may call me ", "Wren", " for short."},
+		{"Please notify Dr. ", "Da" + "vid Gar" + "dner", "."},
+		{"https://app.sparrow-demo.net/view?token=", "cF7wNQ3Xf8Sw" + "aT12dL0p", "&lang=zh"},
+		{"https://example.org/get?token=", "Rivulet23" + "Sample9Weave", "&page=2"},
+	} {
+		text := sample.before + sample.value + sample.after
+		chat := sessionChat(test, 5, 9, "", text)
+		masked, found := strings.CutPrefix(chat.text, sample.before)
+		assert.True(test, found)
+		masked, found = strings.CutSuffix(masked, sample.after)
+		assert.True(test, found)
+		entry, registered := planOf(chat.Context).restoreValues[masked]
+		assert.True(test, registered, "missing exact replacement for %q", text)
+		assert.Equal(test, sample.value, entry.value)
+		assert.Equal(test, text, sessionAnswer(chat, chat.text))
+	}
+}
+
+func checkGuardExamples(test *testing.T, preserve bool) {
+	session := "guard-" + strconv.FormatInt(time.Now().UnixNano(), 36)
+	for _, sample := range []string{"api_key=YOUR_API_KEY_HERE", "token=null", "token=$" + "{API_TOKEN}", "authorization=false", "const token = readToken();", "icon@2x.png logo@3x.webp"} {
+		chat := sessionChat(test, 5, 9, session, sample)
+		assert.Equal(test, sample, chat.text)
+		assert.Equal(test, sample, sessionAnswer(chat, chat.text))
+	}
+	for _, sample := range []string{"SSN: 382-68-" + "5072", "SSN: 38168" + "5072", "DOB: 1983-12-27", "Serial number: C0F9A7BX4", "https://example.org/token/aV79cyXqHh1n" + "DiW6e3BmprTN"} {
+		chat := sessionChat(test, 5, 9, session, sample)
+		prefix := sample[:strings.LastIndexAny(sample, " /")+1]
+		masked, found := strings.CutPrefix(chat.text, prefix)
+		assert.True(test, found)
+		if preserve && strings.HasPrefix(sample, "https://") {
+			assert.Len(test, chat.text, len(sample))
+			assert.NotEqual(test, sample, chat.text)
+		} else {
+			assert.Regexp(test, `^\{\{NR_[A-Z_]+_[a-f0-9]{16}\}\}$`, masked)
+		}
+		assert.Equal(test, sample, sessionAnswer(chat, chat.text))
+	}
+}
+
+func TestNewRouterRedactMarkerVariants(test *testing.T) {
+	setupNewRouterRedact(test)
+	checkMarkerVariants(test)
+}
+
+func checkMarkerVariants(test *testing.T) {
+	whole := redactedChat(test, 5, 9, redactEmail)
+	marker := whole.text
+	digest := strings.TrimSuffix(strings.TrimPrefix(marker, "{{NR_EMAIL_"), "}}")
+	changed := "{{ nr\\_email\\_ " + strings.ToUpper(digest) + " }}"
+	other := strings.Replace(marker, "EMAIL", "PHONE", 1)
+	short := "{{NR_EMAIL_" + digest[:15] + "}}"
+	unfinished := marker[:len(marker)-1]
+	core := marker[2 : len(marker)-2]
+	variants := []string{marker, strings.ToLower(marker), "{{ " + core + " }}", changed, "{" + core + "}",
+		`\{\{` + core + `\}\}`, "%7B%7b" + core + "%7D%7d", "&#123;&#123;" + core + "&#125;&#125;", core}
+	invalid := strings.Join([]string{other, short, unfinished, core + "a", "{" + core, "{{" + core}, " ")
+	text := invalid + " / " + strings.Join(variants, " / ")
+	want := invalid + strings.Repeat(" / "+redactEmail, len(variants))
+	assert.Equal(test, want, sessionAnswer(whole, text))
+	stream := redactedChat(test, 5, 9, redactEmail)
+	stream.Writer.Header().Set("Content-Type", "text/event-stream")
+	for _, letter := range text {
+		_, err := stream.Writer.WriteString(chatChunk(string(letter), ""))
+		require.NoError(test, err)
+	}
+	_, err := stream.Writer.WriteString("data: [DONE]\n\n")
+	require.NoError(test, err)
+	stream.finish()
+	assert.Equal(test, want, chatText(stream.recorder.Body.String()))
+}
+
 func TestNewRouterRedactStreamStop(t *testing.T) {
 	setupNewRouterRedact(t)
 	setupReplyPlugins(t, `[
@@ -548,6 +658,12 @@ func TestNewRouterRedactAstrLinkGuard(t *testing.T) {
 	writeAnswer(chat.Context, chatAnswer(chat.text))
 	chat.finish()
 	assert.Equal(t, text, gjson.Get(chat.recorder.Body.String(), "choices.0.message.content").Str)
+	before := GetRedactionStats()
+	repeated := redactedChat(t, 5, 9, text)
+	assert.Equal(t, text, sessionAnswer(repeated, repeated.text))
+	after := GetRedactionStats()
+	assert.Equal(t, before.GuardHits+1, after.GuardHits)
+	assert.Equal(t, before.GuardEvaluated, after.GuardEvaluated)
 }
 
 func TestNewRouterRedactRealtime(t *testing.T) {

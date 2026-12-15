@@ -38,6 +38,10 @@ type requestPluginInstancesRequest struct {
 	Instances []request_plugin_setting.Instance `json:"instances"`
 }
 
+func GetRequestPluginRedactionStats(ctx *gin.Context) {
+	common.ApiSuccess(ctx, requestplugin.GetRedactionStats())
+}
+
 func GetRequestPluginInstances(c *gin.Context) {
 	instances := request_plugin_setting.GetInstances()
 	if instances == nil {

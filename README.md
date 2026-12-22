@@ -4,7 +4,7 @@ https://github.com/Rfym21/WorkSpace/tree/main/Projects/NewRouter (Current)
 
 https://github.com/QuantumNous/new-api (Upstream)
 
-当前同步基准为官方 `main` 的 `65e80c796ab47c42e0e37a27fddf6bf21c6f6b11`，同步日期 2026-12-15，New Router 版本 `2.1.17`。
+当前同步基准为官方 `main` 的 `65e80c796ab47c42e0e37a27fddf6bf21c6f6b11`，同步日期 2026-12-15，New Router 版本 `2.1.18`。
 
 最初基于 Commit(`4e570389dd433a717373ce9c9b822b59f5ed3d5d`) 二次开发。
 

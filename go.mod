@@ -8,10 +8,10 @@ require (
 	github.com/abema/go-mp4 v1.8.0
 	github.com/andybalholm/brotli v1.3.0
 	github.com/anknown/ahocorasick v0.0.0-20190904063843-d75dbd5169c0
-	github.com/aws/aws-sdk-go-v2 v1.41.5
-	github.com/aws/aws-sdk-go-v2/credentials v1.19.10
-	github.com/aws/aws-sdk-go-v2/service/bedrockruntime v1.50.4
-	github.com/aws/smithy-go v1.24.2
+	github.com/aws/aws-sdk-go-v2 v1.51.1
+	github.com/aws/aws-sdk-go-v2/credentials v1.22.2
+	github.com/aws/aws-sdk-go-v2/service/bedrockruntime v1.66.2
+	github.com/aws/smithy-go v1.32.0
 	github.com/bytedance/gopkg v0.1.4
 	github.com/casbin/casbin/v2 v2.135.0
 	github.com/clipperhouse/uax29/v2 v2.7.0
@@ -49,7 +49,7 @@ require (
 	github.com/thanhpk/randstr v1.0.7
 	github.com/tidwall/gjson v1.22.0
 	github.com/tidwall/sjson v1.2.12
-	github.com/tiktoken-go/tokenizer v0.8.1 // indirect
+	github.com/tiktoken-go/tokenizer v0.10.0 // indirect
 	github.com/waffo-com/waffo-go v1.3.2
 	github.com/yapingcat/gomedia v0.0.0-20240906162731-17feea57090c
 	golang.org/x/crypto v0.62.0
@@ -100,9 +100,9 @@ require (
 require (
 	github.com/DmitriyVTitov/size v1.5.0 // indirect
 	github.com/anknown/darts v0.0.0-20151216065714-83ff685239e6 // indirect
-	github.com/aws/aws-sdk-go-v2/aws/protocol/eventstream v1.7.8
-	github.com/aws/aws-sdk-go-v2/internal/configsources v1.4.21 // indirect
-	github.com/aws/aws-sdk-go-v2/internal/endpoints/v2 v2.7.21 // indirect
+	github.com/aws/aws-sdk-go-v2/aws/protocol/eventstream v1.8.1
+	github.com/aws/aws-sdk-go-v2/internal/configsources v1.5.19 // indirect
+	github.com/aws/aws-sdk-go-v2/internal/endpoints/v2 v2.8.19 // indirect
 	github.com/beorn7/perks v1.0.1 // indirect
 	github.com/boombuler/barcode v1.1.0 // indirect
 	github.com/bytedance/sonic v1.14.1 // indirect
@@ -173,7 +173,7 @@ require (
 	github.com/MoeForge/moejs v0.1.0
 	new-router/pluginkit v0.0.0
 	new-router/relaykit v0.3.8
-	new-router/tokenkit v0.0.0
+	new-router/tokenkit v0.0.0-00010101000000-000000000000
 )
 
 replace new-router/pluginkit => ./pluginkit

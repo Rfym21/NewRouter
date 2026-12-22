@@ -8,6 +8,7 @@ import (
 	relaycommon "new-router/relay/common"
 	kitreasoning "new-router/relaykit/relayconvert/reasoning"
 	"new-router/relaykit/types"
+	"new-router/service"
 )
 
 func newConvertRequestFailedError(c *gin.Context, info *relaycommon.RelayInfo, err error) *types.NewAPIError {
@@ -21,7 +22,7 @@ func newConvertRequestFailedError(c *gin.Context, info *relaycommon.RelayInfo, e
 		info.RecordConversionDiagnostics(c, loss.Diagnostics)
 		return types.NewErrorWithStatusCode(err, types.ErrorCodeConvertRequestFailed, http.StatusBadRequest, types.ErrOptionWithSkipRetry())
 	}
-	if kitreasoning.IsClientError(err) {
+	if kitreasoning.IsClientError(err) || service.IsMediaInputError(err) {
 		return types.NewErrorWithStatusCode(err, types.ErrorCodeConvertRequestFailed, http.StatusBadRequest, types.ErrOptionWithSkipRetry())
 	}
 	return types.NewError(err, types.ErrorCodeConvertRequestFailed, types.ErrOptionWithSkipRetry())

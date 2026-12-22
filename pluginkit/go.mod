@@ -3,9 +3,8 @@ module new-router/pluginkit
 go 1.26.0
 
 require (
-	github.com/MoeForge/moego v0.1.0-alpha.5
-	github.com/MoeForge/moejs v0.1.0
-	new-router/relaykit v0.0.0
+	github.com/MoeForge/moego v0.1.0-alpha.6
+	github.com/MoeForge/moejs v0.1.1
 	github.com/anknown/ahocorasick v0.0.0-20190904063843-d75dbd5169c0
 	github.com/golang-jwt/jwt/v5 v5.3.0
 	github.com/google/uuid v1.6.0
@@ -13,6 +12,7 @@ require (
 	github.com/tidwall/gjson v1.19.0
 	github.com/tidwall/sjson v1.2.5
 	golang.org/x/net v0.65.0
+	new-router/relaykit v0.0.0
 )
 
 require (

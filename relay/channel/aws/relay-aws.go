@@ -403,6 +403,7 @@ func awsStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, a *Adaptor) (
 	helper.SetEventStreamHeaders(c)
 	output := claude.NewStream(c, info)
 	var streamErr *types.NewAPIError
+	var sawTerminalEvent bool
 	events := stream.Events()
 streamLoop:
 	for {
@@ -420,6 +421,9 @@ streamLoop:
 			switch v := event.(type) {
 			case *bedrockruntimeTypes.ResponseStreamMemberChunk:
 				info.SetFirstResponseTime()
+				if bytes.Contains(v.Value.Bytes, []byte(`"type":"message_stop"`)) {
+					sawTerminalEvent = true
+				}
 				streamErr = output.HandleData(c, info, string(v.Value.Bytes))
 			case *bedrockruntimeTypes.UnknownUnionMember:
 				fmt.Println(common.LogText("unknown tag: %v", v.Tag))
@@ -445,6 +449,10 @@ streamLoop:
 	case stream.Err() != nil:
 		info.StreamStatus.SetEndReason(relaycommon.StreamEndReasonScannerErr, stream.Err())
 		streamErr = newAwsInvokeError(requestContext, stream.Err(), "InvokeModelWithResponseStream")
+	case !sawTerminalEvent:
+		err := errors.New("AWS event stream ended before message_stop")
+		info.StreamStatus.SetEndReason(relaycommon.StreamEndReasonScannerErr, err)
+		streamErr = newAwsInvokeError(requestContext, err, "InvokeModelWithResponseStream")
 	default:
 		info.StreamStatus.SetEndReason(relaycommon.StreamEndReasonEOF, nil)
 	}

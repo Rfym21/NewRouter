@@ -167,6 +167,8 @@ export type RedactionStats = {
 export type RequestPluginScope = {
   models: string[]
   channel_types: number[]
+  /** Set by the server for confirmed scopes that include model regexes. */
+  model_rule_version?: number
 }
 
 export type RequestPluginInstance = {
@@ -186,6 +188,8 @@ export type RequestPluginInstance = {
   config: Record<string, unknown>
   /** Set when the instance runs where its plugin's scope says. */
   plugin_scope?: RequestPluginScope | null
+  /** Exact plugin source approved to read inline media for this instance. */
+  media_read_hash?: string
 }
 
 /**

@@ -14,6 +14,7 @@ import (
 	"new-router/pkg/jsplugin"
 	"new-router/relay/helper"
 	"new-router/relay/requestplugin"
+	"new-router/relaykit/match"
 	"new-router/setting/request_plugin_setting"
 
 	"github.com/gin-gonic/gin"
@@ -190,11 +191,9 @@ func preserveManagedRequestPluginInstances(instances []request_plugin_setting.In
 func normalizeRequestPluginInstances(instances []request_plugin_setting.Instance) ([]request_plugin_setting.Instance, error) {
 	normalized := make([]request_plugin_setting.Instance, 0, len(instances))
 	ids := make(map[string]bool, len(instances))
-	savedScopes := map[string]*request_plugin_setting.Scope{}
+	savedInstances := map[string]request_plugin_setting.Instance{}
 	for _, saved := range request_plugin_setting.GetInstances() {
-		if saved.PluginScope != nil {
-			savedScopes[saved.ID] = saved.PluginScope
-		}
+		savedInstances[saved.ID] = saved
 	}
 	for _, instance := range instances {
 		if instance.ID != "" {
@@ -206,6 +205,16 @@ func normalizeRequestPluginInstances(instances []request_plugin_setting.Instance
 	}
 	for _, instance := range instances {
 		if instance.ManagedBy == request_plugin_setting.RetiredPolicyOwner {
+			continue
+		}
+		// Host policies own the entire instance, including media access and
+		// scope approvals. A save or dry run can only reuse the stored copy.
+		if instance.ManagedBy != "" {
+			saved, ok := savedInstances[instance.ID]
+			if !ok || saved.ManagedBy != instance.ManagedBy {
+				return nil, common.NewMessage("Invalid parameters")
+			}
+			normalized = append(normalized, saved)
 			continue
 		}
 		instance.Name = strings.TrimSpace(instance.Name)
@@ -235,6 +244,9 @@ func normalizeRequestPluginInstances(instances []request_plugin_setting.Instance
 			if utf8.RuneCountInString(name) > maxRequestPluginModelRunes {
 				return nil, common.NewMessage("Request plugin instance {{name}} has a model name longer than {{max}} characters", map[string]any{"name": instance.Name, "max": maxRequestPluginModelRunes})
 			}
+			if instance.PluginScope == nil && match.ValidateModelRule(name) != nil {
+				return nil, common.NewMessage("Request plugin instance {{name}} has an invalid model regex {{rule}}", map[string]any{"name": instance.Name, "rule": name})
+			}
 			if !slices.Contains(models, name) {
 				models = append(models, name)
 			}
@@ -243,12 +255,6 @@ func normalizeRequestPluginInstances(instances []request_plugin_setting.Instance
 			return nil, common.NewMessage("Request plugin instance {{name}} lists more than {{max}} models", map[string]any{"name": instance.Name, "max": maxRequestPluginModels})
 		}
 		instance.Models = models
-		// A host-managed instance carries a config the host wrote; its plugin
-		// may be built in and need not be listed among the selectable ones.
-		if instance.ManagedBy != "" {
-			normalized = append(normalized, instance)
-			continue
-		}
 		if len(instance.Config) == 0 || string(instance.Config) == "null" {
 			instance.Config = json.RawMessage("{}")
 		}
@@ -256,6 +262,14 @@ func normalizeRequestPluginInstances(instances []request_plugin_setting.Instance
 		plugin, ok := jsplugin.DefaultRegistry.GetIgnoringMasterSwitch(instance.Plugin)
 		if ok && !plugin.Meta.HasTransformPart() {
 			return nil, common.NewMessage("Plugin {{plugin}} has no request processing hooks", map[string]any{"plugin": instance.Plugin})
+		}
+		saved := savedInstances[instance.ID]
+		if instance.MediaReadHash != "" && (!ok || instance.MediaReadHash != plugin.MediaReadHash()) {
+			// Saving another instance must not silently approve a new source
+			// or prevent keeping an inactive approval for the previous one.
+			if saved.Plugin != instance.Plugin || saved.MediaReadHash != instance.MediaReadHash {
+				return nil, common.NewMessage("Review media access for {{plugin}} again before saving", map[string]any{"plugin": instance.Plugin})
+			}
 		}
 		if instance.PluginScope != nil {
 			// The confirmed scope is the plugin's current one, sent back as
@@ -265,9 +279,8 @@ func normalizeRequestPluginInstances(instances []request_plugin_setting.Instance
 			if ok {
 				declared = plugin.Meta.Scope
 			}
-			saved := savedScopes[instance.ID]
 			confirmsDeclared := declared != nil && instance.PluginScope.Equal(declared.Models, declared.ChannelTypes)
-			keepsSaved := saved != nil && saved.Equal(instance.PluginScope.Models, instance.PluginScope.ChannelTypes)
+			keepsSaved := saved.Plugin == instance.Plugin && saved.PluginScope != nil && saved.PluginScope.Equal(instance.PluginScope.Models, instance.PluginScope.ChannelTypes)
 			if !confirmsDeclared && !keepsSaved {
 				return nil, common.NewMessage("Plugin {{plugin}} changed where it runs; review it again before saving", map[string]any{"plugin": instance.Plugin})
 			}

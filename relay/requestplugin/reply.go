@@ -20,6 +20,7 @@ import (
 	"new-router/i18n"
 	"new-router/logger"
 	"new-router/pkg/jsplugin"
+	"new-router/plugins"
 	relaycommon "new-router/relay/common"
 	relayconstant "new-router/relay/constant"
 	"new-router/relaykit/dto"
@@ -100,6 +101,11 @@ func Reply(c *gin.Context, format types.RelayFormat, info *relaycommon.RelayInfo
 	// the context so a channel-scoped reply instance joins the scope.
 	channelID := common.GetContextKeyInt(c, constant.ContextKeyChannelId)
 	instances := plan.scopeForChannel(StageReply, group, info.OriginModelName, channelType, setting.RequestPlugins, channelID)
+	// Skip buffering only for known pass-through replies. Capture above and
+	// any other matching reply checks still run.
+	instances = slices.DeleteFunc(instances, func(instance *request_plugin_setting.Instance) bool {
+		return instance.BuiltinReplyOff && plugins.IsEmbedded(plan.plugins[instance.Plugin])
+	})
 	if len(instances) == 0 && !plan.hasPlaceholders(info.RetryIndex) {
 		return func() {}
 	}

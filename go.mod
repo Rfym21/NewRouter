@@ -170,8 +170,8 @@ require (
 
 require (
 	github.com/ClickHouse/clickhouse-go/v2 v2.46.0
-	github.com/MoeForge/moego v0.1.0-alpha.5
-	github.com/MoeForge/moejs v0.1.0
+	github.com/MoeForge/moego v0.1.0-alpha.6
+	github.com/MoeForge/moejs v0.2.0-alpha.6
 	new-router/pluginkit v0.0.0
 	new-router/relaykit v0.3.8
 	new-router/tokenkit v0.0.0

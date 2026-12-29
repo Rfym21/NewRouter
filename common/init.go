@@ -103,7 +103,8 @@ func InitEnv() {
 	// 中继超时/连接池、全局限流、POLLING_INTERVAL、调试与统计开关等原环境变量配置
 	// 已迁移为 runtime_setting 热更新选项,由 runtime_setting.ApplyToRuntime 写入对应全局量。
 	SyncFrequency = GetEnvOrDefault("SYNC_FREQUENCY", 60)
-	BatchUpdateInterval = GetEnvOrDefault("BATCH_UPDATE_INTERVAL", 5)
+	BatchUpdateEnabled = os.Getenv("BATCH_UPDATE_ENABLED") == "true"
+	BatchUpdateInterval = max(1, GetEnvOrDefault("BATCH_UPDATE_INTERVAL", 5))
 	RelayIdleConnTimeout = GetEnvOrDefault("RELAY_IDLE_CONN_TIMEOUT", 90)
 	RelayHTTP2PingIdleTimeout = GetEnvOrDefault("RELAY_HTTP2_PING_IDLE_TIMEOUT", 0)
 	RelayHTTP2PingTimeout = GetEnvOrDefault("RELAY_HTTP2_PING_TIMEOUT", 15)

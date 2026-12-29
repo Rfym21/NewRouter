@@ -8,11 +8,8 @@ import (
 	"strings"
 
 	"github.com/samber/lo"
-	"new-router/common"
 	"new-router/pkg/billingexpr"
 	"new-router/pkg/jsplugin"
-	relaycommon "new-router/relay/common"
-	"new-router/relaykit/dto"
 	"new-router/setting/config"
 	"new-router/setting/ratio_setting"
 )
@@ -304,16 +301,9 @@ func taskUsageSmokeVectors(schema map[string]jsplugin.UsageFieldSchema) []map[st
 			dimensions = append(dimensions, usageSmokeDimension{name: name, values: []any{false, true}})
 			continue
 		}
-		limit := relaycommon.MaxTaskDurationSeconds
-		if field.Unit == "count" {
-			limit = dto.MaxImageN
-		}
-		if field.Unit == "token" || field.Unit == "credit" {
-			limit = common.MaxQuota
-		}
 		dimensions = append(dimensions, usageSmokeDimension{
 			name:   name,
-			values: []any{float64(0), float64(1), float64(limit)},
+			values: []any{float64(0), float64(1), float64(field.NumberLimit())},
 		})
 	}
 

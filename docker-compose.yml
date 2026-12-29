@@ -20,6 +20,7 @@ services:
     image: new-router:latest
     container_name: new-router
     restart: always
+    stop_grace_period: 3m
     command: --log-dir /app/logs
     ports:
       - "3000:3000"

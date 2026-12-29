@@ -4,13 +4,23 @@ https://github.com/Rfym21/WorkSpace/tree/main/Projects/NewRouter (Current)
 
 https://github.com/QuantumNous/new-api (Upstream)
 
-当前同步基准为官方 `main` 的 `712452ffe007248016bf678228210b73af3f1204`，同步日期 2026-12-22，New Router 版本 `2.1.18`。
+当前同步基准为官方 `main` 的 `06d1b71dee9c73b632ad6082d982b5d2cea1b4ab`，同步日期 2026-12-29，New Router 版本 `2.1.19`。
 
 最初基于 Commit(`4e570389dd433a717373ce9c9b822b59f5ed3d5d`) 二次开发。
 
 **脱敏升级提示**　旧版自研 Go 脱敏引擎已移除，原有开关和规则不会自动迁移。请在「请求处理」(`/request-processing`) 中按需添加实例，避免在同一范围重复启用。官方「请求脱敏」`request-redact` 使用固定文本替换。[Magpie 双向可逆脱敏](docs/newrouter-redact.md) `newrouter-redact` 默认使用本地 AstrLink Guard 和规则，支持回复与工具参数还原。跨轮记忆、保持密钥格式和 PP-OCRv6 图片脱敏需单独开启，图片可选绘制标记供文字回复还原，原始像素无法恢复。超级管理员可在同一页面查看「脱敏统计」。
 
-本次同步覆盖 `65e80c7` 到 `712452f` 的 6 个官方提交。[官方差异](https://github.com/QuantumNous/new-api/compare/65e80c796ab47c42e0e37a27fddf6bf21c6f6b11...712452ffe007248016bf678228210b73af3f1204)
+本次同步覆盖 `712452f` 到 `06d1b71` 的 84 个官方提交。[官方差异](https://github.com/QuantumNous/new-api/compare/712452ffe007248016bf678228210b73af3f1204...06d1b71dee9c73b632ad6082d982b5d2cea1b4ab)
+
+**Compose 升级提示**　已有部署请在应用服务下添加 `stop_grace_period: 3m`，与 `restart` 同级。拉取镜像不会自动更新 Compose 文件。首次重建时使用 `docker compose up -d --timeout 180 new-router`，将 `new-router` 换成实际服务名，给旧容器留出完成请求和保存待结算数据的时间。
+
+- 钱包、订阅和令牌结算使用事务，避免重复退款及余额与令牌不同步。充值报价、支付和人工补单统一计算到账额度，Stripe 支持失败回调重试。
+- 图片按实际交付数量结算，修正音频按次价格、Responses 搜索用量及失败请求的用量计费。DeepSeek 低峰定价支持中国法定节假日。
+- 新增 OpenCode 渠道、Claude Opus / Sonnet 5.6 思考配置、阿里语音转写和豆包 Seedance 新模型。改进 Chat、Messages 和 Responses 之间的工具调用、流式事件和提示缓存转换。
+- 请求插件支持用 `re:` 匹配模型。读取内联媒体的权限按实例和插件源码授予，源码变化后需重新确认。保留本地渠道作用域、共享配置和双向脱敏。
+- 渠道列表按标签分页，按权限显示配置。模型列表区分默认定价和服务方独立定价，模型广场按渠道绑定筛选服务方。控制台为受 CDN 限制的写操作提供 POST 接口。
+
+2026-12-22 同步覆盖 `65e80c7` 到 `712452f` 的 6 个官方提交。[官方差异](https://github.com/QuantumNous/new-api/compare/65e80c796ab47c42e0e37a27fddf6bf21c6f6b11...712452ffe007248016bf678228210b73af3f1204)
 
 - Relay 媒体输入接受 RFC 4648 的标准、URL 安全和无填充 Base64 变体，无法解码的媒体输入统一返回 400。
 - Gemini Helium 支持思考级别配置。

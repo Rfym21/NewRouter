@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	"github.com/samber/lo"
+	"new-router/relaykit/match"
 	"new-router/setting/config"
 )
 
@@ -42,7 +43,7 @@ func VertexResolutionRatio(model, resolution string) float64 {
 	matchedPattern := ""
 	matchedRatio := 1.0
 	for pattern, ratio := range taskPricingSetting.VertexResolution4K {
-		if !strings.Contains(model, pattern) || ratio <= 0 {
+		if !match.Contains.Match(model, pattern) || ratio <= 0 {
 			continue
 		}
 		if len(pattern) > len(matchedPattern) || (len(pattern) == len(matchedPattern) && pattern < matchedPattern) {

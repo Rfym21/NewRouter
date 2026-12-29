@@ -106,7 +106,7 @@ export function deleteUserAccount(
   signal: AbortSignal
 ): Promise<AccountSecurityResult> {
   return authResult(
-    api.delete('/api/user/self', {
+    api.post('/api/user/self/close', undefined, {
       ...authRequestOptions,
       headers: { 'X-Security-Proof': proof },
       singleUseAuthorization: true,
@@ -225,7 +225,9 @@ export async function getLoginSessions(): Promise<ApiResponse<LoginSession[]>> {
 }
 
 export async function revokeLoginSession(sid: string): Promise<ApiResponse> {
-  const res = await api.delete(`/api/user/sessions/${encodeURIComponent(sid)}`)
+  const res = await api.post(
+    `/api/user/sessions/${encodeURIComponent(sid)}/revoke`
+  )
   return res.data
 }
 
@@ -257,7 +259,7 @@ export function unbindCustomOAuth(
   signal: AbortSignal
 ): Promise<AccountSecurityResult> {
   return authResult(
-    api.delete(`/api/user/oauth/bindings/${providerId}`, {
+    api.post(`/api/user/oauth/bindings/${providerId}/unbind`, undefined, {
       ...authRequestOptions,
       headers: { 'X-Security-Proof': proofToken },
       singleUseAuthorization: true,

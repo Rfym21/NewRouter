@@ -14,6 +14,7 @@ import (
 	relaycommon "new-router/relay/common"
 	"new-router/relay/constant"
 	"new-router/relaykit/dto"
+	"new-router/relaykit/match"
 	"new-router/relaykit/types"
 	"new-router/service"
 
@@ -33,9 +34,7 @@ func supportsAliAnthropicMessages(modelName string) bool {
 		return false
 	}
 
-	return lo.SomeBy(aliAnthropicMessagesModelPatterns(), func(pattern string) bool {
-		return strings.Contains(normalizedModelName, pattern)
-	})
+	return match.Contains.Any(normalizedModelName, aliAnthropicMessagesModelPatterns())
 }
 
 func aliAnthropicMessagesModelPatterns() []string {

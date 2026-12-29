@@ -35,9 +35,9 @@ const (
 // stageEffects are the effect types each stage may return. egress is
 // read-only.
 var stageEffects = map[string][]string{
-	StageIngress:  {requestpatch.EffectJSONPatch, requestpatch.EffectMediaText},
+	StageIngress:  {requestpatch.EffectJSONPatch, requestpatch.EffectMediaNormalize, requestpatch.EffectMediaText},
 	StageRequest:  {requestpatch.EffectReasoningSet},
-	StageOutbound: {requestpatch.EffectJSONPatch, requestpatch.EffectHeaderPatch, requestpatch.EffectMediaReencode, requestpatch.EffectMediaText},
+	StageOutbound: {requestpatch.EffectJSONPatch, requestpatch.EffectHeaderPatch, requestpatch.EffectMediaNormalize, requestpatch.EffectMediaReencode, requestpatch.EffectMediaText},
 	StageEgress:   nil,
 }
 
@@ -256,10 +256,8 @@ func (p *Plan) scopeForChannel(stage, group, model string, channelType int, boun
 		if plugin := p.plugins[instance.Plugin]; plugin == nil && stage != StageIngress || plugin != nil && !slices.Contains(plugin.TransformHooks(), stage) {
 			return
 		}
-		// The models are matched without the @ modifiers of the client's
-		// name, and as written for a model whose real name has an @. Those
-		// of a plugin scope instance come from its scope alone.
-		if instance.PluginScope == nil && len(instance.Models) > 0 && !slices.Contains(instance.Models, base) && !slices.Contains(instance.Models, model) {
+		// A plugin scope instance takes its models from its scope alone.
+		if instance.PluginScope == nil && !instance.MatchesModel(model, base) {
 			return
 		}
 		scoped = append(scoped, instance)
@@ -296,10 +294,11 @@ func (p *Plan) scopeForChannel(stage, group, model string, channelType int, boun
 		}
 	}
 	// Channel-scoped instances run after the channel's bound ones, so a
-	// channel policy sees their result.
+	// channel policy sees their result. Plugin scopes were checked above;
+	// an explicit channel may narrow them but never override their rules.
 	if channelID != 0 {
 		for i := range p.instances {
-			if slices.Contains(p.instances[i].Channels, channelID) {
+			if p.instances[i].PluginScope == nil && slices.Contains(p.instances[i].Channels, channelID) {
 				add(&p.instances[i])
 			}
 		}
@@ -587,9 +586,10 @@ func (p *Plan) runInstance(ctx context.Context, call Call, instance *request_plu
 		Config: instance.Config,
 		// The plugin-level config is shared by every instance of the plugin
 		// and is read with its schema defaults applied.
-		SharedConfig: plugin.SharedConfigFor(request_plugin_setting.GetSharedConfig(instance.Plugin)),
-		Client:       call.Client,
-		Media:        attachments,
+		SharedConfig:  plugin.SharedConfigFor(request_plugin_setting.GetSharedConfig(instance.Plugin)),
+		Client:        call.Client,
+		Media:         attachments,
+		MediaReadHash: instance.MediaReadHash,
 	}
 	var images *redactionImages
 	if privacyPlugin {
@@ -653,10 +653,34 @@ func (p *Plan) runInstance(ctx context.Context, call Call, instance *request_plu
 		return next, "", nil
 	}
 	next.effects = len(effects) + len(mediaOps)
-	// mediaOps are the json.patch operations of media.reencode and
-	// media.text effects.
+	// Normalize before image conversion, regardless of effect order. Both
+	// refer to the same input index. Only this call's media slice changes.
 	var rewritten []int
+	for index, effect := range effects {
+		if effect.Type != requestpatch.EffectMediaNormalize {
+			continue
+		}
+		if effect.Media >= len(media) {
+			return change{}, errorInvalidEffect, fmt.Errorf("effects[%d].media %d does not exist", index, effect.Media)
+		}
+		item := &media[effect.Media]
+		data, err := service.NormalizeBase64Data(item.data)
+		if err != nil {
+			return change{}, errorMedia, fmt.Errorf("effects[%d]: media %s is not valid base64", index, item.path)
+		}
+		if data == item.data {
+			continue
+		}
+		item.data = data
+		value, err := common.Marshal(item.urlPrefix + data)
+		if err != nil {
+			return change{}, errorMedia, err
+		}
+		mediaOps = append(mediaOps, requestpatch.Operation{Op: "replace", Path: item.path, Value: value})
+		rewritten = append(rewritten, effect.Media)
+	}
 	var patches []requestpatch.Effect
+	var forcedBytes int64
 	refused := false
 	for index := 0; index < len(effects); index++ {
 		effect := effects[index]
@@ -677,6 +701,11 @@ func (p *Plan) runInstance(ctx context.Context, call Call, instance *request_plu
 					break
 				}
 				end++
+				// Forced conversions can grow substantially. Check the
+				// accumulated output before starting the next one.
+				if candidate.Force {
+					break
+				}
 			}
 			if end == index {
 				return change{}, errorInvalidEffect, fmt.Errorf("effects[%d].media %d does not exist", index, effect.Media)
@@ -684,6 +713,17 @@ func (p *Plan) runInstance(ctx context.Context, call Call, instance *request_plu
 			for offset, result := range processImageEncoders().reencode(ctx, media, effects[index:end]) {
 				if result.err != nil {
 					return change{}, errorMedia, fmt.Errorf("effects[%d]: %w", index+offset, result.err)
+				}
+				if effects[index+offset].Force {
+					if result.change == nil {
+						return change{}, errorMedia, fmt.Errorf("effects[%d]: cannot force conversion of an oversized image or animated GIF", index+offset)
+					}
+					for _, op := range result.ops {
+						forcedBytes += int64(len(op.Value))
+					}
+					if forcedBytes > requestpatch.MaxBodyBytes() {
+						return change{}, errorMedia, common.ErrRequestBodyTooLarge
+					}
 				}
 				mediaOps = append(mediaOps, result.ops...)
 				if result.change != nil {
@@ -700,7 +740,7 @@ func (p *Plan) runInstance(ctx context.Context, call Call, instance *request_plu
 			// file, an image or a form file would have to be written anew. Text
 			// written from part of a file would drop the rest. Either way the
 			// file goes on as it is, and the record says so.
-			if effect.Media >= len(media) || !rewritable(media[effect.Media]) || attachments.readInPart(mediaRef(effect.Media)) {
+			if effect.Media >= len(media) || !rewritable(media[effect.Media]) || attachments.truncatedText[mediaRef(effect.Media)] {
 				attachments.markNotRewritable(mediaRef(effect.Media))
 				refused = true
 				continue
@@ -740,6 +780,9 @@ func (p *Plan) runInstance(ctx context.Context, call Call, instance *request_plu
 	if next.body, _, err = requestpatch.Apply(body, nil, patches, relaycommon.IsRequestPluginProtectedHeader); err != nil {
 		return change{}, errorInvalidEffect, err
 	}
+	if len(mediaOps) > 0 && len(next.body) > len(body) && OverBodyLimit(next.body) {
+		return change{}, errorMedia, common.ErrRequestBodyTooLarge
+	}
 	if call.form != nil {
 		if err = call.form.check(body, next.body); err != nil {
 			return change{}, errorInvalidEffect, err
@@ -766,7 +809,7 @@ func (p *Plan) runInstance(ctx context.Context, call Call, instance *request_plu
 	if privacyPlugin {
 		return next, "", nil
 	}
-	next.record.Changes, next.record.MoreChanges = describeChanges(effects, body, next.body)
+	next.record.Changes, next.record.MoreChanges = describeChanges(effects, body, next.body, attachments.rawRead)
 	next.record.Headers = describeHeaders(next.headers)
 	if len(rewritten) > 0 {
 		for _, index := range rewritten {

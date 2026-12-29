@@ -115,9 +115,11 @@ export async function deleteLogExport(
   id: number,
   management: boolean
 ): Promise<ApiResult> {
-  const res = await api.delete(`${endpointBase(management)}/${id}`, {
-    skipErrorHandler: true,
-  })
+  const res = await api.post(
+    `${endpointBase(management)}/${id}/delete`,
+    undefined,
+    { skipErrorHandler: true }
+  )
   return res.data
 }
 
@@ -138,9 +140,11 @@ export async function deleteLogExportShare(
   id: number,
   management: boolean
 ): Promise<ApiResult> {
-  const res = await api.delete(`${endpointBase(management)}/${id}/share`, {
-    skipErrorHandler: true,
-  })
+  const res = await api.post(
+    `${endpointBase(management)}/${id}/share/delete`,
+    undefined,
+    { skipErrorHandler: true }
+  )
   return res.data
 }
 

@@ -74,3 +74,41 @@ func TestForcedCacheRewriteUpdatesAuthoritativeBillingUsage(t *testing.T) {
 	require.Zero(t, canonical.PromptTokensDetails.CachedTokens)
 	require.Zero(t, canonical.PromptTokensDetails.CacheCreationTokensTotal())
 }
+
+func TestClaudeNativeStreamRewritesCacheBeforeFillingMissingCounters(t *testing.T) {
+	recorder := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(recorder)
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/messages", nil)
+	common.SetContextKey(c, constant.ContextKeyClaudeCache1hAs5m, true)
+	common.SetContextKey(c, constant.ContextKeyClaudeCacheReadMinRatio, 0.5)
+	info := &relaycommon.RelayInfo{
+		OriginModelName: "client-model", RelayFormat: types.RelayFormatClaude,
+		ChannelMeta:  &relaycommon.ChannelMeta{UpstreamModelName: "claude-test", ChannelSetting: dto.ChannelSettings{UnifyRequestResponseModelNameEnabled: true}},
+		StreamStatus: relaycommon.NewStreamStatus(),
+	}
+	stream := NewStream(c, info)
+	for _, frame := range []string{
+		`{"type":"message_start","message":{"id":"msg_1","model":"claude-test","usage":{"input_tokens":2}}}`,
+		`{"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":3,"cache_creation_input_tokens":8,"cache_creation":{"ephemeral_1h_input_tokens":8}}}`,
+		`{"type":"message_stop"}`,
+	} {
+		require.Nil(t, stream.HandleData(c, info, frame))
+	}
+	usage, apiErr := stream.Finish(c, info, nil)
+	require.Nil(t, apiErr)
+	require.Equal(t, 4, usage.PromptTokensDetails.CachedTokens)
+	require.Equal(t, 4, usage.ClaudeCacheCreation5mTokens)
+	require.Zero(t, usage.ClaudeCacheCreation1hTokens)
+	require.Contains(t, recorder.Body.String(), `"model":"client-model"`)
+	var delta gjson.Result
+	for line := range strings.SplitSeq(recorder.Body.String(), "\n") {
+		if data, ok := strings.CutPrefix(line, "data: "); ok && gjson.Get(data, "type").Str == "message_delta" {
+			delta = gjson.Get(data, "usage")
+		}
+	}
+	require.EqualValues(t, 2, delta.Get("input_tokens").Int())
+	require.EqualValues(t, 4, delta.Get("cache_read_input_tokens").Int())
+	require.EqualValues(t, 4, delta.Get("cache_creation_input_tokens").Int())
+	require.EqualValues(t, 4, delta.Get("cache_creation.ephemeral_5m_input_tokens").Int())
+	require.Zero(t, delta.Get("cache_creation.ephemeral_1h_input_tokens").Int())
+}

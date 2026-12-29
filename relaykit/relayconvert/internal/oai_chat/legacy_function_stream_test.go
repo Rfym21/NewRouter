@@ -114,6 +114,29 @@ func TestLegacyFunctionArgumentFragmentsConvertToGeminiWithoutMutatingSource(t *
 	assert.Equal(t, 3, state.Usage().CompletionTokens)
 }
 
+func TestLegacyFunctionContinuesWhenLaterChunksOmitMessageID(t *testing.T) {
+	chunks, want := legacyFunctionChunks(t)
+	info := &convmeta.Values{}
+	var arguments strings.Builder
+	var stopped bool
+	for i, chunk := range chunks {
+		if i > 0 {
+			chunk.Id = ""
+		}
+		for _, event := range StreamResponseOpenAI2Claude(chunk, info) {
+			require.NotEqual(t, "error", event.Type, "%v", event.Error)
+			if event.Delta != nil && event.Delta.PartialJson != nil {
+				arguments.WriteString(*event.Delta.PartialJson)
+			}
+			if event.Type == "message_stop" {
+				stopped = true
+			}
+		}
+	}
+	assert.True(t, stopped)
+	assert.Equal(t, want, arguments.String())
+}
+
 func TestLegacyToolConversionGetterKeepsModernCallsAuthoritative(t *testing.T) {
 	choice := dto.ChatCompletionsStreamResponseChoice{Index: 2, Delta: dto.ChatCompletionsStreamResponseChoiceDelta{
 		FunctionCall: &dto.FunctionResponse{Name: "legacy", Arguments: "{}"},

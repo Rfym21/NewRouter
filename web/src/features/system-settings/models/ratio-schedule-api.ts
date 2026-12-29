@@ -71,6 +71,6 @@ export async function addRatioSchedule(
 export async function deleteRatioSchedule(
   id: number
 ): Promise<{ success: boolean; message?: string }> {
-  const res = await api.delete(`/api/option/ratio_schedules/${id}`)
+  const res = await api.post(`/api/option/ratio_schedules/${id}/delete`)
   return res.data
 }

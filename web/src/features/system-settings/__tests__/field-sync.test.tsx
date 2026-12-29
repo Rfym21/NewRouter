@@ -92,8 +92,8 @@ it('saves one selected field atomically with the original model version and pres
       },
     },
   })
-  const patch = vi
-    .spyOn(api, 'patch')
+  const save = vi
+    .spyOn(api, 'post')
     .mockResolvedValue({ data: { success: true } })
   const put = vi.spyOn(api, 'put')
   render(
@@ -113,7 +113,7 @@ it('saves one selected field atomically with the original model version and pres
   )
   await user.click(screen.getByRole('button', { name: 'Apply Sync' }))
   await waitFor(() =>
-    expect(patch).toHaveBeenCalledWith('/api/option/model_pricing', {
+    expect(save).toHaveBeenCalledWith('/api/option/model_pricing', {
       changes: [
         {
           model_name: 'm',

@@ -84,7 +84,7 @@ it('does not treat a rejected schedule deletion as success or invalidate its lis
       ],
     },
   })
-  vi.spyOn(api, 'delete').mockResolvedValue({
+  vi.spyOn(api, 'post').mockResolvedValue({
     data: { success: false, message: 'Schedule deletion denied' },
   })
   const queries = client()

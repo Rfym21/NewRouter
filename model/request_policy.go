@@ -10,9 +10,9 @@ import (
 	"sync"
 	"sync/atomic"
 
-	"github.com/MoeForge/moego/regexp"
 	"gorm.io/gorm"
 	"new-router/common"
+	"new-router/relaykit/match"
 	"new-router/setting"
 	"new-router/setting/config"
 	"new-router/setting/operation_setting"
@@ -193,7 +193,7 @@ func BuildRequestPolicy(options map[string]string) (*RequestPolicySnapshot, erro
 			patterns = append(patterns, rule.ValueRegex)
 		}
 		for _, pattern := range patterns {
-			if _, err := regexp.Compile(pattern); err != nil {
+			if _, err := match.CompileRegex(pattern); err != nil {
 				return nil, fmt.Errorf("rule %q: %w", rule.Name, err)
 			}
 		}

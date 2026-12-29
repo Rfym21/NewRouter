@@ -62,3 +62,20 @@ func TestObserveStreamChoicesDedupesFunctionCallNames(t *testing.T) {
 	observeStreamChoices(filtered, `{"choices":[{"index":0,"delta":{},"finish_reason":"content_filter"}]}`, map[string]struct{}{}, &names)
 	assert.True(t, filtered.PerformanceBusinessRejection)
 }
+
+func TestObserveStreamChoicesCountsLegacyFunctionOncePerChoice(t *testing.T) {
+	info := &relaycommon.RelayInfo{StreamStatus: relaycommon.NewStreamStatus()}
+	seen := make(map[string]struct{})
+	var names []string
+	for _, chunk := range []string{
+		`{"choices":[{"index":0,"delta":{"function_call":{"name":"lookup","arguments":""}}}]}`,
+		`{"choices":[{"index":0,"delta":{"function_call":{"arguments":"{}"}}}]}`,
+		`{"choices":[{"index":0,"delta":{"function_call":{"name":"lookup","arguments":"{}"}},"finish_reason":"function_call"}]}`,
+		`{"choices":[{"index":1,"delta":{"function_call":{"name":"lookup","arguments":"{}"}},"finish_reason":"function_call"}]}`,
+	} {
+		observeStreamChoices(info, chunk, seen, &names)
+	}
+	assert.Equal(t, []string{"lookup", "lookup"}, names)
+	assert.True(t, info.Generation.HasOutput)
+	assert.Equal(t, "completed", info.StreamStatus.ResponseOutcome())
+}
